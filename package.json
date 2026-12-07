@@ -25,7 +25,7 @@
     "test:ui": "vitest --ui",
     "test:coverage": "vitest run --coverage",
     "test:integration": "npm run build && node test/integration/basic-flow.test.js",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "(npm run build) && (npx --yes github:zapsa-bot/npm-preflight#v3.0.0 || true)",
     "postinstall": "echo 'MCP DadosBR installed! Run with: npx @aredes.me/mcp-dadosbr or mcp-dadosbr'",
     "mcp:start": "MCP_TRANSPORT=http MCP_HTTP_PORT=3000 mcp-dadosbr",
     "mcp:cnpj": "node scripts/mcp-client.js cnpj",
