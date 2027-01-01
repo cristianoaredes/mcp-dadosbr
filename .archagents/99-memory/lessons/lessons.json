@@ -1,0 +1,24 @@
+[
+  {
+    "lesson_id": "lsn:cc302f794c14c518",
+    "lesson": "Entrega eficiente em 1ª passagem: acceptance mecânico claro (1/1 checks PASS de primeira); critérios machine-verifiable (check:) no ticket; design com playbook antes de executar",
+    "affected_tickets": [
+      "TCK-0031"
+    ],
+    "severity": "low",
+    "timestamp": "2027-01-01T21:25:17.735777+00:00",
+    "applied": false,
+    "escopo": "local"
+  },
+  {
+    "lesson_id": "lsn:47366ce44b39a416",
+    "lesson": "Entrega eficiente em 1ª passagem: acceptance mecânico claro (1/1 checks PASS de primeira); critérios machine-verifiable (check:) no ticket",
+    "affected_tickets": [
+      "TCK-0032"
+    ],
+    "severity": "low",
+    "timestamp": "2027-01-01T21:25:18.603441+00:00",
+    "applied": false,
+    "escopo": "local"
+  }
+]

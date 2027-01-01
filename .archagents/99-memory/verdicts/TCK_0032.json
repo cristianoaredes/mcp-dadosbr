@@ -1,0 +1,80 @@
+{
+  "ticket": "TCK-0032",
+  "run": "RUN-20270101-182000-lgpd-wave3",
+  "timestamp": "2027-01-01T21:25:18.357343+00:00",
+  "overall": "EXCELLENT",
+  "score": 100,
+  "low_confidence": false,
+  "verify_loaded": true,
+  "markdown_rejected": false,
+  "diff_scope": "ticket_commits:git-log-grep",
+  "diff_scope_note": null,
+  "dimensions": {
+    "spec_compliance": {
+      "score": 100,
+      "notes": "1/1 critérios aprovados no acceptance-lock"
+    },
+    "code_quality": {
+      "score": 100,
+      "notes": "Test files present (6 for 19 code file(s)); Large diff (1473 lines, covered by 6 test file(s))"
+    },
+    "test_coverage": {
+      "score": 90,
+      "notes": "6 test files added/modified; 118 assertions/expectations"
+    },
+    "safety": {
+      "score": 70,
+      "notes": "RISKS: Potential secret pattern"
+    },
+    "documentation": {
+      "score": 100,
+      "notes": "Documentation updated (3 doc(s) for 25 code file(s))"
+    },
+    "objective_alignment": {
+      "score": null,
+      "objective": null,
+      "notes": "null (no linked spec)"
+    }
+  },
+  "objective_alignment": null,
+  "what_went_right": [
+    "Todos os 1 critérios de aceitação passaram"
+  ],
+  "what_went_wrong": [
+    "Nenhuma falha significativa detectada"
+  ],
+  "root_causes": [],
+  "lessons": [
+    {
+      "lesson": "Entrega eficiente em 1ª passagem: acceptance mecânico claro (1/1 checks PASS de primeira); critérios machine-verifiable (check:) no ticket",
+      "severity": "low",
+      "affected_tickets": [
+        "TCK-0032"
+      ],
+      "evidence": [
+        "success:first-pass"
+      ]
+    }
+  ],
+  "recommendations": [],
+  "iterations": 1,
+  "lesson_utility": {
+    "utility": 0.0,
+    "n_lessons": 0,
+    "lessons_consulted": [],
+    "signal": "no-lessons"
+  },
+  "strategy_effectiveness": {
+    "strategy": "default",
+    "effectiveness": 0.352,
+    "n_runs": 44,
+    "n_pre_era_excluded": 0,
+    "n_unmeasured_excluded": 2
+  },
+  "decision_outcome_backfill": {
+    "outcome": "approved",
+    "updated": [],
+    "skipped_human_review": [],
+    "error": null
+  }
+}

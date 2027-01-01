@@ -1,0 +1,5 @@
+{"ts":"2027-01-01T21:11:03Z","step":1,"action":"setup-branch-and-deps","gate_status":"flow","detail":"Branch feature/lgpd-compliance-wave3 criada a partir de 74b6324; npm ci concluido (508 pacotes); baseline vitest 39/39 (540/540)"}
+{"ts":"2027-01-01T21:14:54Z","step":2,"action":"implement-wave3","gate_status":"flow","detail":"Implementados TCK-0030, TCK-0031 e TCK-0032 com lib/shared/cache-keys.ts e test/unit/lgpd-wave3-compliance.test.ts"}
+{"ts":"2027-01-01T21:17:11Z","step":3,"action":"verify-round1-tests-and-builds","gate_status":"flow","detail":"SHA-256 sincrono FIPS 180-4 e ajustes de testes legados: vitest 40/40 (553/553), build e build:worker exit 0"}
+{"ts":"2027-01-01T21:19:49Z","step":4,"action":"independent-p10-round1","gate_status":"flow","detail":"Subagente dc99d647 APPROVED-WITH-NOTES; 5 correcoes aplicadas (syncWorkerEnv, nested minimizeCnpjPii, hard-enforce MCP_DISABLE_PARTNER_DORKS, JSON.stringify framing, maskClientIp ::1/%zone)"}
+{"ts":"2027-01-01T21:21:13Z","step":5,"action":"independent-p10-round2","gate_status":"flow","detail":"Subagente dc99d647 APPROVED; vitest 40/40 (553/553), build e build:worker exit 0"}

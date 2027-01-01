@@ -1,0 +1,38 @@
+{
+  "run_id": "RUN-20270101-182000-lgpd-wave3",
+  "status": "completed",
+  "operator": "main-agent-gemini-helium",
+  "autonomy_level": "L3",
+  "branch": "feature/lgpd-compliance-wave3",
+  "current_step": 5,
+  "total_steps": 5,
+  "tickets": [
+    "TCK-0030",
+    "TCK-0031",
+    "TCK-0032"
+  ],
+  "designs": [
+    "DES-0043",
+    "DES-0044"
+  ],
+  "verifications": [
+    "VER-20270101-182113-lgpd-wave3"
+  ],
+  "created_at": "2027-01-01T21:20:00Z",
+  "completed_at": "2027-01-01T21:21:13Z",
+  "loop_iterations": null,
+  "attempt_count": null,
+  "lessons_consulted": null,
+  "loop_cost_usd": null,
+  "loop_strategy": "default",
+  "context_peak": null,
+  "final_judge_delta": 50,
+  "warmup": false,
+  "final_judge_delta_source": "judge",
+  "lesson_utility": {
+    "utility": 0.0,
+    "n_lessons": 0,
+    "lessons_consulted": [],
+    "signal": "no-lessons"
+  }
+}
