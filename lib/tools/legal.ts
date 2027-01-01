@@ -34,6 +34,32 @@ import { Cache, LookupResult } from "../types/index.js";
 
 // ─── Datajud / CNJ ──────────────────────────────────────────────────────────
 
+const MAX_PROCURADOS_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_LISTA_SUJA_CSV_BYTES = 5 * 1024 * 1024;
+
+function sanitizeDatajudSearchText(raw: string): string {
+    // Strip Lucene/ES special operator syntax and leading wildcards to prevent query_string injection
+    return raw
+        .replace(/[\\+\-=&|><!(){}[\]^"~*?:\/]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+async function readResponseBytesBounded(res: Response, maxBytes: number, label: string): Promise<ArrayBuffer> {
+    const contentLength = res.headers.get("content-length");
+    if (contentLength) {
+        const parsed = Number.parseInt(contentLength, 10);
+        if (Number.isFinite(parsed) && parsed > maxBytes) {
+            throw new Error(`${label} response exceeds maximum size of ${maxBytes} bytes`);
+        }
+    }
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+        throw new Error(`${label} response exceeds maximum size of ${maxBytes} bytes`);
+    }
+    return buf;
+}
+
 const DATAJUD_BASE = "https://api-publica.datajud.cnj.jus.br";
 const TRIBUNAL_MAP: Record<string, string> = {
     tst: "api_publica_tst", trf1: "api_publica_trf1", trf2: "api_publica_trf2",
@@ -68,9 +94,13 @@ async function executeDatajud(args: DatajudArgs, cache?: Cache): Promise<LookupR
     const timeoutMs = TIMEOUTS.HTTP_REQUEST_MS;
     const ctrl = createTimeoutController(timeoutMs);
     const digits = query.replace(/\D/g, "");
+    const safeQuery = sanitizeDatajudSearchText(query);
+    if (digits.length !== 20 && !safeQuery) {
+        return { ok: false, error: "Invalid Datajud search query" };
+    }
     const esQuery = digits.length === 20
         ? { match: { numeroProcesso: digits } }
-        : { query_string: { query } };
+        : { simple_query_string: { query: safeQuery, default_operator: "and" } };
     try {
         const resp = await fetch(url, {
             method: "POST",
@@ -307,6 +337,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                         list_url: PROCURADOS_BASE_URL,
                         note: `⚠️ "${nome}" matched ${matches.length} entry(ies).`,
                         lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+                        untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
                     },
                 };
             }
@@ -326,6 +357,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                     list_url: PROCURADOS_BASE_URL,
                     note: `"${nome}" was NOT found in the federal wanted persons list.`,
                     lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+                    untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
                 },
             };
         }
@@ -359,7 +391,8 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                 pagesFailedMap.set(offset, `HTTP ${resp.status}`);
                 return;
             }
-            const html = await resp.text();
+            const htmlBytes = await readResponseBytesBounded(resp, MAX_PROCURADOS_HTML_BYTES, "Procurados HTML");
+            const html = new TextDecoder("utf-8").decode(htmlBytes);
             if (settled) return;
             pageEntries[pageIndex] = parseProcuradosHtml(html);
             succeededOffsets.add(offset);
@@ -433,6 +466,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                     ? `⚠️ "${nome}" matched ${matches.length} entry(ies) across ${pagesChecked}/${totalPages} checked page(s); ${pagesFailed.length} page(s) failed.`
                     : `⚠️ "${nome}" matched ${matches.length} entry(ies).`,
                 lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
             },
         };
     }
@@ -454,6 +488,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                 list_url: PROCURADOS_BASE_URL,
                 note: `INCONCLUSIVE: "${nome}" was not found in the ${pagesChecked}/${totalPages} checked page(s), but ${pagesFailed.length} page(s) failed to load. Manual verification is required.`,
                 lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
             },
         };
     }
@@ -473,6 +508,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
             list_url: PROCURADOS_BASE_URL,
             note: `"${nome}" was NOT found in the federal wanted persons list.`,
             lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+            untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
         },
     };
 }
@@ -509,7 +545,7 @@ async function executeListaSuja(args: ListaSujaArgs, cache?: Cache): Promise<Loo
     }
 
     if (entries === null) {
-        const ctrl = createTimeoutController(10_000);
+        const ctrl = createTimeoutController(TIMEOUTS.HTTP_REQUEST_MS);
         try {
             const res = await fetch(MTE_LISTA_SUJA_CSV_URL, {
                 headers: {
@@ -519,7 +555,7 @@ async function executeListaSuja(args: ListaSujaArgs, cache?: Cache): Promise<Loo
                 signal: ctrl.signal,
             });
             if (res.ok) {
-                const buffer = await res.arrayBuffer();
+                const buffer = await readResponseBytesBounded(res, MAX_LISTA_SUJA_CSV_BYTES, "MTE Lista Suja CSV");
                 const csvText = decodeMteCsv(buffer);
                 const parsed = parseMteListaSujaCsv(csvText);
                 entries = parsed;

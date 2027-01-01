@@ -428,7 +428,7 @@ describe("MCP Tools (Company, Health, OSINT, Legal, Government) & Tool Orchestra
       expect(okRes.ok).toBe(true);
       expect(okRes.data).toMatchObject({ source: "Datajud — CNJ (TJDF)" });
       expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({
-        query: { query_string: { query: "11222333000181" } },
+        query: { simple_query_string: { query: "11222333000181", default_operator: "and" } },
         size: 5,
       });
 

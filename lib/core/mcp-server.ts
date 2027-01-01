@@ -20,7 +20,10 @@ const mcpLogger = createLogger("mcp-server");
 import { Cache, ApiConfig } from "../types/index.js";
 import { formatErrorResponse, RateLimitError } from "../shared/errors.js";
 import { readCnpjProfile } from "../shared/cnpj-profile.js";
-import { serializeBoundedToolOutput } from "../shared/agentic-guard.js";
+import {
+  resolveMaxToolOutputChars,
+  serializeBoundedToolOutput,
+} from "../shared/agentic-guard.js";
 
 const DEFAULT_MCP_TOOL_RATE_LIMIT_MAX = 120;
 
@@ -211,12 +214,29 @@ export function createMCPServer(options: MCPServerOptions): Server {
             structuredContent = { ...result.data, provenance: result.source };
           }
         }
+        const maxChars = resolveMaxToolOutputChars();
+        if (structuredContent !== undefined) {
+          let serializedLen = maxChars + 1;
+          try {
+            serializedLen = JSON.stringify(structuredContent).length;
+          } catch {
+            serializedLen = maxChars + 1;
+          }
+          if (serializedLen > maxChars) {
+            mcpLogger.warn(
+              "mcp.structured_content_truncated",
+              { tool: name, serializedLen, maxChars },
+              requestContext.requestId,
+            );
+            structuredContent = undefined;
+          }
+        }
         return {
           ...(structuredContent && { structuredContent }),
           content: [
             {
               type: "text",
-              text: serializeBoundedToolOutput(result.data),
+              text: serializeBoundedToolOutput(result.data, maxChars),
             },
           ],
         };

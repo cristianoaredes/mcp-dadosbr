@@ -26,6 +26,7 @@ const SESSION_ID_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
 
 export interface TransportSession {
   transport: SSEServerTransport;
+  server?: ReturnType<typeof createMCPServer>;
   createdAt: Date;
   lastActivity: Date;
 }
@@ -436,6 +437,7 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
       if (age > timeout) {
         debug(`Cleaning up stale SSE session ${sessionId} (age: ${age}ms)`);
         session.transport.close?.();
+        void session.server?.close?.();
         transports.delete(sessionId);
       }
     }
@@ -457,6 +459,7 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
     for (const session of transports.values()) {
       try {
         session.transport.close?.();
+        void session.server?.close?.();
       } catch {
         // Ignore individual session close errors during drain
       }
@@ -486,12 +489,23 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
       return;
     }
 
+    let sessionId: string | undefined;
+    let sessionTransport: SSEServerTransport | undefined;
+    let sessionServer: ReturnType<typeof createMCPServer> | undefined;
     try {
       const transport = new SSEServerTransport("/messages", res);
-      const sessionId = transport.sessionId;
+      sessionTransport = transport;
+      sessionId = transport.sessionId;
       const now = new Date();
+      const server = createMCPServer({
+        apiConfig: options.apiConfig,
+        cache: options.cache,
+        getRequestContext: () => requestContextStore.getStore(),
+      });
+      sessionServer = server;
       transports.set(sessionId, {
         transport,
+        server,
         createdAt: now,
         lastActivity: now,
       });
@@ -504,7 +518,9 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
 
       transport.onclose = () => {
         debug(`SSE transport closed for session ${sessionId}`);
-        transports.delete(sessionId);
+        if (sessionId) {
+          transports.delete(sessionId);
+        }
         cliHttpLogger.info(
           "sse.session_closed",
           { activeSessions: transports.size },
@@ -512,14 +528,18 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
         );
       };
 
-      const server = createMCPServer({
-        apiConfig: options.apiConfig,
-        cache: options.cache,
-        getRequestContext: () => requestContextStore.getStore(),
-      });
       await server.connect(transport);
       debug(`MCP server connected to SSE transport ${sessionId}`);
     } catch (error) {
+      if (sessionId) {
+        transports.delete(sessionId);
+      }
+      try {
+        sessionTransport?.close?.();
+        void sessionServer?.close?.();
+      } catch {
+        // Ignore cleanup errors on failed connect
+      }
       debug("Error establishing SSE stream:", error);
       cliHttpLogger.error(
         "sse.connection_error",

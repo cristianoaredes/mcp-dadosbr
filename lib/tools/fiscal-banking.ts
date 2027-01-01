@@ -8,6 +8,7 @@
 
 import { httpJson } from "../core/http-client.js";
 import { hasTool, registerTool, type ToolHandler } from "../core/registry.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import {
   sanitizeUntrustedText,
   UNTRUSTED_EXTERNAL_DATA_NOTICE,
@@ -508,7 +509,7 @@ async function executeCorretoras(
 
   if (cleanCnpj.length === 14 && !busca && !status) {
     const url = `${BRASILAPI_BASE}/cvm/corretoras/v1/${encodeURIComponent(cleanCnpj)}`;
-    const res = await fetchCachedJson(url, `sfn:corretora:${cleanCnpj}`, cache, {
+    const res = await fetchCachedJson(url, buildHashedCacheKey("sfn_corretora", cleanCnpj), cache, {
       rejectEmptyArray: true,
       notFoundMessage: `Corretora not found: ${cleanCnpj}`,
     });

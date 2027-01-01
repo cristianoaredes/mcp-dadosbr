@@ -63,13 +63,13 @@ export const DATAJUD_TRIBUNALS = new Set<string>([
 
 export const CnpjLookupSchema = CnpjSchema.extend({
   minimize_pii: z.boolean().optional().default(false),
-});
-export const CepLookupSchema = CepSchema;
+}).strict();
+export const CepLookupSchema = CepSchema.strict();
 
 export const CnpjSearchSchema = z.object({
   query: z.string().trim().min(1, "query is required").max(500),
   max_results: z.number().int().min(1).max(20).optional().default(5),
-});
+}).strict();
 
 export const CnpjIntelligenceSchema = z
   .object({
@@ -93,19 +93,19 @@ export const SequentialThinkingSchema = z.object({
   branchFromThought: z.number().int().min(1).max(1000).optional(),
   branchId: z.string().min(1).max(100).optional(),
   needsMoreThoughts: z.boolean().optional(),
-});
+}).strict();
 
 export const CpfValidateSchema = z.object({
   cpf: z.string().trim().min(1, "cpf is required").max(30),
-});
+}).strict();
 
 export const DomainWhoisSchema = z.object({
   domain: z.string().trim().min(1, "domain is required").max(255),
-});
+}).strict();
 
 export const ConsumidorSchema = z.object({
   empresa: z.string().trim().min(1, "empresa is required").max(200),
-});
+}).strict();
 
 export const DeepProfileSchema = z.object({
   cnpj: CnpjSchema.shape.cnpj,
@@ -113,17 +113,18 @@ export const DeepProfileSchema = z.object({
   include_legal: z.boolean().optional().default(true),
   include_government: z.boolean().optional().default(true),
   domain: z.string().trim().min(1).max(255).optional(),
-});
+}).strict();
 
 export const IbgeSchema = z
   .object({
     tipo: z.enum(["estados", "municipios", "municipios_por_uf", "regioes"]),
     uf: z.string().trim().min(1).max(10).optional(),
     id: z.number().int().min(1).max(99999999).optional(),
-    nome: z.string().trim().min(1).max(200).optional(),
+    nome: z.string().trim().max(200).optional(),
     page: z.number().int().min(1).max(10000).optional(),
     limit: z.number().int().min(1).max(1000).optional(),
   })
+  .strict()
   .refine((v) => v.tipo !== "municipios_por_uf" || Boolean(v.uf), {
     message: "UF is required for municipios_por_uf",
     path: ["uf"],
@@ -143,13 +144,13 @@ export const TransparenciaSchema = z.object({
     .regex(/^\d{2}\/\d{2}\/\d{4}$/, "Expected DD/MM/YYYY")
     .optional(),
   pagina: z.number().int().min(1).max(1000).optional().default(1),
-});
+}).strict();
 
 export const CeisCnepSchema = z.object({
   query: z.string().trim().min(1, "query is required").max(200),
   tipo: z.enum(["ceis", "cnep", "cepim", "all"]).optional().default("all"),
   pagina: z.number().int().min(1).max(1000).optional().default(1),
-});
+}).strict();
 
 export const PncpSchema = z.object({
   query: z.string().max(500),
@@ -158,7 +159,7 @@ export const PncpSchema = z.object({
   data_final: z.string().trim().max(20).optional(),
   modalidade_id: z.number().int().min(1).max(100).optional(),
   pagina: z.number().int().min(1).max(1000).optional().default(1),
-});
+}).strict();
 
 export const QueridoDiarioSchema = z.object({
   query: z.string().max(500),
@@ -179,7 +180,7 @@ export const QueridoDiarioSchema = z.object({
     .optional(),
   page: z.number().int().min(0).max(1000).optional().default(0),
   size: z.number().int().min(1).max(100).optional().default(10),
-});
+}).strict();
 
 export const DatajudSchema = z.object({
   query: z.string().trim().min(1, "query is required").max(500),
@@ -193,7 +194,7 @@ export const DatajudSchema = z.object({
     .optional()
     .default("tjsp"),
   tamanho: z.number().int().min(1).max(100).optional().default(10),
-});
+}).strict();
 
 export const OabSchema = z
   .object({
@@ -205,6 +206,7 @@ export const OabSchema = z
       .regex(/^[A-Za-z]{2}$/, "Expected 2-letter UF")
       .optional(),
   })
+  .strict()
   .refine((v) => Boolean(v.nome || v.inscricao), {
     message: "Provide at least nome or inscricao",
   });
@@ -212,21 +214,21 @@ export const OabSchema = z
 export const BnmpSchema = z.object({
   nome: z.string().trim().min(2).max(200),
   orgaoJulgador: z.string().trim().min(1).max(200).optional(),
-});
+}).strict();
 
 export const ProcuradosSchema = z.object({
   nome: z.string().trim().min(2).max(200),
-});
+}).strict();
 
 export const ListaSujaSchema = z.object({
   query: z.string().trim().min(1, "query is required").max(200),
-});
+}).strict();
 
 export const BacenSchema = z.object({
   indicador: z.enum(["selic", "ipca", "dolar", "euro", "cdi"]),
   ultimos: z.number().int().min(1).max(1000).optional().default(10),
   periodo_dias: z.union([z.literal(30), z.literal(90), z.literal(365)]).optional(),
-});
+}).strict();
 
 export const FipeSchema = z
   .object({
@@ -243,6 +245,7 @@ export const FipeSchema = z
       })
       .optional(),
   })
+  .strict()
   .refine((v) => v.codigo_fipe !== undefined || v.tipo !== undefined, {
     message: "Provide either codigo_fipe or tipo (carros/motos/caminhoes).",
   });
@@ -253,7 +256,7 @@ export const CnesSchema = z.object({
   nome: z.string().trim().max(200).optional(),
   uf: z.string().trim().max(10).optional(),
   municipio: z.string().trim().max(10).optional(),
-});
+}).strict();
 
 export const StrategicOsintPromptSchema = z.object({
   template: z.enum([
@@ -266,7 +269,7 @@ export const StrategicOsintPromptSchema = z.object({
   company_name: z.string().trim().max(200).optional(),
   cnpj: z.string().trim().max(30).optional(),
   context: z.string().trim().max(2000).optional(),
-});
+}).strict();
 
 export const TOOL_SCHEMAS: Record<string, ZodType> = {
   cnpj_lookup: CnpjLookupSchema,

@@ -38,12 +38,42 @@ function invalidJsonResponse(): { ok: false; response: Response } {
 /**
  * Parse a JSON object request body, returning a sanitized 400 response on malformed JSON.
  */
+const MAX_REST_BODY_BYTES = 1024 * 1024; // 1 MB
+
 async function parseJsonBody<T>(
   request: Request
 ): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  const contentLengthHeader = request.headers?.get('content-length');
+  if (contentLengthHeader) {
+    const parsedLen = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(parsedLen) && parsedLen > MAX_REST_BODY_BYTES) {
+      return {
+        ok: false,
+        response: new Response(
+          JSON.stringify({ error: 'Payload Too Large', message: 'Request body exceeds 1MB limit' }),
+          { status: 413, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+        ),
+      };
+    }
+  }
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch (error: unknown) {
+    throw error;
+  }
+  if (new TextEncoder().encode(raw).byteLength > MAX_REST_BODY_BYTES) {
+    return {
+      ok: false,
+      response: new Response(
+        JSON.stringify({ error: 'Payload Too Large', message: 'Request body exceeds 1MB limit' }),
+        { status: 413, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      ),
+    };
+  }
   let parsed: unknown;
   try {
-    parsed = await request.json();
+    parsed = JSON.parse(raw);
   } catch (error: unknown) {
     if (error instanceof SyntaxError || (error instanceof Error && error.name === 'SyntaxError')) {
       return invalidJsonResponse();
@@ -61,11 +91,19 @@ async function parseJsonBody<T>(
 /**
  * Log a masked internal error and return a generic 500 response without leaking raw error details.
  */
-function internalServerErrorResponse(endpoint: string, error: unknown): Response {
-  restLogger.error('rest.handler_error', {
-    endpoint,
-    error: maskSensitiveText(error instanceof Error ? error.message : String(error)),
-  });
+function internalServerErrorResponse(
+  endpoint: string,
+  error: unknown,
+  requestContext?: RequestContext
+): Response {
+  restLogger.error(
+    'rest.handler_error',
+    {
+      endpoint,
+      error: maskSensitiveText(error instanceof Error ? error.message : String(error)),
+    },
+    requestContext?.requestId
+  );
   return new Response(
     JSON.stringify({
       error: 'Internal server error',
@@ -78,6 +116,17 @@ function internalServerErrorResponse(endpoint: string, error: unknown): Response
       },
     }
   );
+}
+
+function mapMcpErrorStatus(error: { code?: number; data?: unknown; message?: string }): number {
+  const detail = `${error.message ?? ''} ${typeof error.data === 'string' ? error.data : ''}`;
+  if (/not found/i.test(detail)) return 404;
+  if (/rate limit/i.test(detail)) return 429;
+  if (/timed? ?out|timeout/i.test(detail)) return 504;
+  if (/invalid|required|must be|validation|expected/i.test(detail)) return 400;
+  if (error.code === -32602) return 400;
+  if (error.code === -32603) return 502;
+  return 400;
 }
 
 /**
@@ -103,18 +152,14 @@ export async function handleLookupEndpoint(
     const mcpResponse = await handleMCPRequest(mcpRequest, env, requestContext);
 
     if (mcpResponse.error) {
-      const isNotFound =
-        mcpResponse.error.code === -32603 &&
-        typeof mcpResponse.error.data === 'string' &&
-        /not found/i.test(mcpResponse.error.data);
+      const status = mapMcpErrorStatus(mcpResponse.error);
       return new Response(
         JSON.stringify({
           error: mcpResponse.error.message,
           code: mcpResponse.error.code,
-          data: mcpResponse.error.data
         }),
         {
-          status: isNotFound ? 404 : 400,
+          status,
           headers: {
             'Content-Type': 'application/json',
             ...corsHeaders,
@@ -133,7 +178,8 @@ export async function handleLookupEndpoint(
   } catch (error: unknown) {
     return internalServerErrorResponse(
       toolType === 'cnpj' || toolType === 'cep' ? `/${toolType}` : '/lookup',
-      error
+      error,
+      requestContext
     );
   }
 }
@@ -183,7 +229,7 @@ export async function handleSearchEndpoint(
           code: mcpResponse.error.code
         }),
         {
-          status: 400,
+          status: mapMcpErrorStatus(mcpResponse.error),
           headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
@@ -194,7 +240,7 @@ export async function handleSearchEndpoint(
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   } catch (error: unknown) {
-    return internalServerErrorResponse('/search', error);
+    return internalServerErrorResponse('/search', error, requestContext);
   }
 }
 
@@ -219,6 +265,7 @@ export async function handleIntelligenceEndpoint(
       max_results_per_query,
       max_queries,
       max_results,
+      include_partners,
     } = parsedBody.data;
 
     if (!cnpj) {
@@ -237,6 +284,7 @@ export async function handleIntelligenceEndpoint(
     if (max_results_per_query !== undefined) args.max_results_per_query = max_results_per_query;
     if (max_queries !== undefined) args.max_queries = max_queries;
     if (max_results !== undefined) args.max_results = max_results;
+    if (include_partners !== undefined) args.include_partners = include_partners;
 
     const mcpRequest: MCPRequest = {
       jsonrpc: '2.0',
@@ -257,7 +305,7 @@ export async function handleIntelligenceEndpoint(
           code: mcpResponse.error.code
         }),
         {
-          status: 400,
+          status: mapMcpErrorStatus(mcpResponse.error),
           headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
@@ -268,7 +316,7 @@ export async function handleIntelligenceEndpoint(
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   } catch (error: unknown) {
-    return internalServerErrorResponse('/intelligence', error);
+    return internalServerErrorResponse('/intelligence', error, requestContext);
   }
 }
 
@@ -307,7 +355,7 @@ export async function handleThinkingEndpoint(
           code: mcpResponse.error.code
         }),
         {
-          status: 400,
+          status: mapMcpErrorStatus(mcpResponse.error),
           headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
@@ -318,6 +366,6 @@ export async function handleThinkingEndpoint(
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   } catch (error: unknown) {
-    return internalServerErrorResponse('/thinking', error);
+    return internalServerErrorResponse('/thinking', error, requestContext);
   }
 }
