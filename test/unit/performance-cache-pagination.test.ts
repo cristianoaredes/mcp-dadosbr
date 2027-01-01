@@ -318,7 +318,8 @@ describe("FND-0011 / TCK-0023: Caching, IBGE Pagination/Filtering, DeepProfile L
       await executeTool("consumidor_reclamacoes", { empresa: "ACME" }, apiConfig, spyCache);
       await executeTool("consumidor_reclamacoes", { empresa: "ACME" }, apiConfig, spyCache);
       expect(fetchSpy.mock.calls.length - callsBeforeConsumidor).toBe(0);
-      expect(fetchSpy.mock.calls.length - callsBeforePublic).toBe(6);
+      // bnmp_mandados bypasses cache for LGPD minimization (2 fetches instead of 1)
+      expect(fetchSpy.mock.calls.length - callsBeforePublic).toBe(7);
 
       // Missing TRANSPARENCIA_API_KEY on ceis_cnep_lookup must fall back rather than serving cached data
       await executeTool("ceis_cnep_lookup", { query: "CACHEADO", tipo: "cnep" }, apiConfig, spyCache);

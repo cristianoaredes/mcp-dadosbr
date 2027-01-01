@@ -1,6 +1,7 @@
 import { Cache } from '../types/index.js';
 import { getAvailableProvider, SearchResult } from './search-providers.js';
 import { createLogger } from '../infrastructure/logger.js';
+import { buildHashedCacheKey } from '../shared/cache-keys.js';
 import { maskSensitiveText, summarizeQueryForLog } from '../shared/log-redaction.js';
 
 const searchLogger = createLogger('search');
@@ -25,7 +26,7 @@ export async function executeSearch(
   requestId?: string
 ): Promise<SearchResponse> {
   const startTime = Date.now();
-  const cacheKey = `search:${query}:${maxResults}`;
+  const cacheKey = buildHashedCacheKey("search", query, String(maxResults));
   const transportMode =
     (typeof process !== "undefined" && process.env?.MCP_TRANSPORT) || "stdio";
 

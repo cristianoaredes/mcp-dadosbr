@@ -7,6 +7,8 @@ import { formatTimeoutMessage, httpJson } from "../core/http-client.js";
 import { executeWithConcurrencyLimit } from "../core/intelligence.js";
 import { SERVER_NAME, SERVER_VERSION } from "../config/index.js";
 import { TIMEOUTS } from "../config/timeouts.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
+import { CACHE } from "../shared/utils/constants.js";
 import {
     DatajudSchema,
     BnmpSchema,
@@ -51,7 +53,12 @@ async function executeDatajud(args: DatajudArgs, cache?: Cache): Promise<LookupR
     }
     const { query, tribunal = "tjsp", tamanho = 10 } = args;
     const apiName = TRIBUNAL_MAP[tribunal.toLowerCase()] || TRIBUNAL_MAP.tjsp;
-    const cacheKey = `datajud:${apiName}:${tamanho}:${query.trim().toLowerCase()}`;
+    const cacheKey = buildHashedCacheKey(
+        "datajud",
+        apiName,
+        String(tamanho),
+        query.trim().toLowerCase(),
+    );
     if (cache) {
         const cached = await cache.get(cacheKey);
         if (cached) return { ok: true, data: attachLgpdNotice(cached) };
@@ -121,7 +128,7 @@ async function executeOab(args: OabArgs, cache?: Cache): Promise<LookupResult> {
     if (inscricao) params.set("inscricao", inscricao);
     if (uf) params.set("uf", uf);
     params.set("pagina", "1"); params.set("tamanhoPagina", "10");
-    const cacheKey = `oab:${params.toString()}`;
+    const cacheKey = buildHashedCacheKey("oab", params.toString());
     try {
         if (cache) {
             const cached = await cache.get(cacheKey);
@@ -158,13 +165,9 @@ OSINT value: Verify legal representatives, check lawyer standing.`,
 
 interface BnmpArgs { nome: string; orgaoJulgador?: string; }
 
-async function executeBnmp(args: BnmpArgs, cache?: Cache): Promise<LookupResult> {
+async function executeBnmp(args: BnmpArgs, _cache?: Cache): Promise<LookupResult> {
     const { nome, orgaoJulgador } = args;
-    const cacheKey = `bnmp:${nome.trim().toLowerCase()}:${(orgaoJulgador || "").trim().toLowerCase()}`;
-    if (cache) {
-        const cached = await cache.get(cacheKey);
-        if (cached) return { ok: true, data: attachLgpdNotice(cached) };
-    }
+    // Penal arrest warrant queries by person name bypass cache (LGPD minimization)
 
     const timeoutMs = TIMEOUTS.HTTP_REQUEST_MS;
     const ctrl = createTimeoutController(timeoutMs);
@@ -186,7 +189,6 @@ async function executeBnmp(args: BnmpArgs, cache?: Cache): Promise<LookupResult>
                 source: "BNMP — Banco Nacional de Mandados de Prisão (CNJ)",
                 lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
             };
-            if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
     } catch (err) {
@@ -405,8 +407,9 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
 
     const allEntries = pageEntries.flat();
     // Only cache when all 13 pages succeeded so partial scrapes never suppress future fail-closed checks
+    // Use short sensitive TTL (5 minutes) for criminal wanted persons list
     if (cache && pagesFailed.length === 0 && pagesChecked === totalPages) {
-        await cache.set(PROCURADOS_CACHE_KEY, allEntries);
+        await cache.set(PROCURADOS_CACHE_KEY, allEntries, CACHE.SENSITIVE_TTL_MS);
     }
 
     const matches = matchProcuradosEntries(allEntries, searchParts);

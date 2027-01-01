@@ -5,6 +5,7 @@
 import { registerTool } from "../core/registry.js";
 import { httpJson } from "../core/http-client.js";
 import { CnesSchema } from "../core/tool-schemas.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import { Cache, LookupResult } from "../types/index.js";
 
 const CNES_API = "https://apidadosabertos.saude.gov.br/cnes";
@@ -59,7 +60,7 @@ async function executeCnes(args: CnesArgs, cache?: Cache): Promise<LookupResult>
     params.set("limit", "10"); params.set("offset", "0");
     const endpoint = tipo === "profissional" ? `${CNES_API}/profissionais` : `${CNES_API}/estabelecimentos`;
     const url = `${endpoint}?${params.toString()}`;
-    const cacheKey = `cnes:${url}`;
+    const cacheKey = buildHashedCacheKey("cnes", url);
     try {
         if (cache) {
             const cached = await cache.get(cacheKey);

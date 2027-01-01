@@ -11,7 +11,7 @@ import {
   REQUEST_ID_HEADER,
   RequestContext,
 } from "../infrastructure/tracing.js";
-import { maskSensitiveText } from "../shared/log-redaction.js";
+import { maskClientIp, maskSensitiveText } from "../shared/log-redaction.js";
 import { ApiConfig, Cache } from "../types/index.js";
 
 const cliHttpLogger = createLogger("cli-http");
@@ -402,7 +402,7 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
       const requestContext = res.locals.requestContext as RequestContext | undefined;
       const resetTime = rateLimiter.getResetTime(clientId);
       const resetSeconds = Math.ceil(resetTime / 1000);
-      const logClientId = process.env.NODE_ENV !== "production" ? clientId : "[masked]";
+      const logClientId = maskClientIp(clientId);
       cliHttpLogger.warn(
         "http.rate_limited",
         { clientId: logClientId, path: req.path, retryAfter: resetSeconds },

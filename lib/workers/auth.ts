@@ -4,6 +4,7 @@
 
 import { Env, getCorsHeaders } from "../adapters/cloudflare.js";
 import { createLogger } from "../infrastructure/logger.js";
+import { maskClientIp } from "../shared/log-redaction.js";
 import type { RequestContext } from "../infrastructure/tracing.js";
 
 const authLogger = createLogger("worker-auth");
@@ -78,7 +79,7 @@ export async function authenticateRequest(
           reason: providedKey ? "invalid_credentials" : "missing_credentials",
           authHeaderPresent: Boolean(authHeader),
           apiKeyHeaderPresent: Boolean(apiKey),
-          clientIp: request.headers.get("CF-Connecting-IP") || "unknown",
+          clientIp: maskClientIp(request.headers.get("CF-Connecting-IP") || "unknown"),
         },
         requestContext?.requestId
       );

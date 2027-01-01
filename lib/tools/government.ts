@@ -13,6 +13,7 @@ import {
 } from "../core/tool-schemas.js";
 import { Cache, LookupResult } from "../types/index.js";
 import { PNCP_ORIGIN, pncpCnpj, pncpDate, positiveInteger } from "../shared/pncp.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import { attachLgpdNotice, HOMONYM_HUMAN_REVIEW_NOTICE } from "../shared/compliance-notices.js";
 
 // ─── IBGE Localidades ───────────────────────────────────────────────────────
@@ -195,15 +196,17 @@ async function executeTransparencia(args: TransparenciaArgs, cache?: Cache): Pro
             return { ok: false, error: `Unknown tipo: ${tipo}. Valid: contratos, licitacoes, convenios, servidores, sancoes` };
     }
 
-    const cacheKey = `transparencia:${url}`;
-    if (cache) {
+    // Bypass cache for CPF-based civil servant lookups (LGPD data minimization)
+    const shouldCache = Boolean(cache) && tipo !== "servidores";
+    const cacheKey = shouldCache ? buildHashedCacheKey("transparencia", url) : null;
+    if (shouldCache && cache && cacheKey) {
         const cached = await cache.get(cacheKey);
         if (cached) return { ok: true, data: cached };
     }
 
     const result = await httpJson(url, { "chave-api-dados": apiKey });
     if (!result.ok) return { ok: false, error: `Portal da Transparência API error: ${result.error}` };
-    if (cache) await cache.set(cacheKey, result.data);
+    if (shouldCache && cache && cacheKey) await cache.set(cacheKey, result.data);
     return { ok: true, data: result.data };
 }
 
@@ -258,7 +261,12 @@ async function executeCeisCnep(args: CeisCnepArgs, cache?: Cache): Promise<Looku
     const headers = { "chave-api-dados": apiKey };
     const tipo = args.tipo || "all";
     const pagina = args.pagina || 1;
-    const cacheKey = `ceis_cnep:${tipo}:${pagina}:${args.query.trim().toLowerCase()}`;
+    const cacheKey = buildHashedCacheKey(
+        "ceis_cnep",
+        tipo,
+        String(pagina),
+        args.query.trim().toLowerCase(),
+    );
     if (cache) {
         const cached = await cache.get(cacheKey);
         if (cached) return { ok: true, data: attachLgpdNotice(cached) };

@@ -61,7 +61,9 @@ export const DATAJUD_TRIBUNALS = new Set<string>([
   "tjdf",
 ]);
 
-export const CnpjLookupSchema = CnpjSchema;
+export const CnpjLookupSchema = CnpjSchema.extend({
+  minimize_pii: z.boolean().optional().default(false),
+});
 export const CepLookupSchema = CepSchema;
 
 export const CnpjSearchSchema = z.object({
@@ -77,6 +79,7 @@ export const CnpjIntelligenceSchema = z
     max_results_per_query: z.number().int().min(1).max(10).optional(),
     max_queries: z.number().int().min(1).max(20).optional(),
     max_results: z.number().int().min(1).max(10).optional(),
+    include_partners: z.boolean().optional(),
   })
   .strict();
 

@@ -393,6 +393,10 @@ Leia o [guia de contribuição](CONTRIBUTING.md) ou abra uma [issue](https://git
 O MCP DadosBR realiza consultas sob demanda a fontes públicas brasileiras e não mantém banco de dados permanente próprio (utilizando apenas cache efêmero opcional em memória ou Cloudflare KV com TTL). Consulte a [Política de Privacidade e Transparência LGPD (`PRIVACY.md`)](PRIVACY.md) para detalhes sobre bases legais (LGPD Art. 6º e Art. 7º), direitos do titular (Art. 18), uso de provedores externos (Tavily, Perplexity e Cloudflare Workers) e salvaguardas contra homônimos com revisão humana obrigatória em ferramentas jurídicas e sancionatórias (Art. 20).
 
 - **Canal do Encarregado / DPO (LGPD Art. 41):** operadores que hospedam instâncias públicas ou privadas devem configurar a variável `MCP_DPO_CONTACT` (exposta em `GET /` no Cloudflare Worker em `privacy.dpo_contact`). Para contato com os mantenedores do projeto open source, consulte [`PRIVACY.md`](PRIVACY.md).
+- **Transferência internacional (LGPD Art. 33) e minimização de PII:** ao configurar `TAVILY_API_KEY`, `PERPLEXITY_API_KEY` ou implantar no Cloudflare Workers, termos de consulta e metadados de rede podem ser processados fora do Brasil; cabe ao operador assegurar base jurídica e DPAs aplicáveis (ver [`PRIVACY.md`](PRIVACY.md)). Para reduzir exposição de dados pessoais, o servidor oferece:
+  - `minimize_pii: true` em `cnpj_lookup` (remove QSA/sócios e contatos da resposta);
+  - `include_partners: false` em `cnpj_intelligence` ou `MCP_DISABLE_PARTNER_DORKS=true` no servidor (desabilita dorks nominais de sócios enviados a provedores externos);
+  - chaves de cache com hash SHA-256, `delete(key)` em `MemoryCache`/`KVCache`, teto máximo de 24h em `MCP_CACHE_TTL` e bypass/TTL curto para consultas penais ou com CPF (`bnmp_mandados`, `transparencia_lookup` `servidores` e `procurados_lookup`).
 
 ---
 

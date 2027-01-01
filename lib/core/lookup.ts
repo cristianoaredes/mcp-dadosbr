@@ -5,6 +5,7 @@
 
 import { httpJson } from "./http-client.js";
 import { TIMEOUTS } from "../config/timeouts.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import { ApiConfig, Cache, LookupResult } from "../types/index.js";
 
 interface PendingRequest {
@@ -60,13 +61,14 @@ export async function lookup(
   cache?: Cache
 ): Promise<LookupResult> {
   const baseUrl = type === "cnpj" ? apiConfig.cnpjBaseUrl : apiConfig.cepBaseUrl;
-  const cacheKey = `${type}:${baseUrl}:${input}`;
+  const normalizedInput = input.replace(/\D/g, "") || input.trim();
+  const cacheKey = buildHashedCacheKey(type, baseUrl, normalizedInput);
   if (cache) {
     const cached = await cache.get(cacheKey);
     if (cached) return { ok: true, data: cached };
   }
   return await deduplicate(cacheKey, async () => {
-    const result = await httpJson(`${baseUrl}${input}`, apiConfig.authHeaders);
+    const result = await httpJson(`${baseUrl}${normalizedInput}`, apiConfig.authHeaders);
     if (result.ok && result.data) {
       const responseData = {
         ...result.data,
