@@ -1,0 +1,46 @@
+{
+  "run_id": "RUN-20270101-192900-audit-wave4",
+  "status": "completed",
+  "operator": "main-agent-gemini-helium",
+  "autonomy_level": "L3",
+  "branch": "fix/audit-wave4-hardening",
+  "commit": "1c58180",
+  "current_step": 5,
+  "total_steps": 5,
+  "tickets": [
+    "TCK-0047",
+    "TCK-0048",
+    "TCK-0049",
+    "TCK-0050",
+    "TCK-0051",
+    "TCK-0052",
+    "TCK-0053",
+    "TCK-0054",
+    "TCK-0055",
+    "TCK-0056",
+    "TCK-0057"
+  ],
+  "designs": [
+    "DES-0045"
+  ],
+  "verifications": [
+    "VER-20270101-192900-audit-wave4"
+  ],
+  "created_at": "2027-01-01T22:29:30Z",
+  "completed_at": "2027-01-01T22:29:30Z",
+  "loop_iterations": null,
+  "attempt_count": null,
+  "lessons_consulted": null,
+  "loop_cost_usd": null,
+  "loop_strategy": "default",
+  "context_peak": null,
+  "final_judge_delta": 42,
+  "warmup": false,
+  "final_judge_delta_source": "judge",
+  "lesson_utility": {
+    "utility": 0.0,
+    "n_lessons": 0,
+    "lessons_consulted": [],
+    "signal": "no-lessons"
+  }
+}
