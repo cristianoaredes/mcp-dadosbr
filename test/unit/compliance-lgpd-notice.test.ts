@@ -5,6 +5,7 @@ import { MemoryCache } from "../../lib/core/cache.js";
 import { resolveApiConfig } from "../../lib/config/index.js";
 import { resetCircuitBreakers } from "../../lib/core/http-client.js";
 import { executeTool, resetMetrics } from "../../lib/core/tools.js";
+import { buildHashedCacheKey } from "../../lib/shared/cache-keys.js";
 import { attachLgpdNotice, HOMONYM_HUMAN_REVIEW_NOTICE } from "../../lib/shared/compliance-notices.js";
 import { executeBnmp, executeDatajud, executeProcurados, PROCURADOS_CACHE_KEY } from "../../lib/tools/legal.js";
 import type { Env } from "../../lib/adapters/cloudflare.js";
@@ -235,26 +236,29 @@ describe("FND-0018 / TCK-0033: LGPD Privacy, DPO, ANPD Runbook & Art. 20 Homonym
     });
   });
 
-  it("attaches lgpd_notice to bnmp_mandados, ceis_cnep_lookup, and datajud_processos preserving existing fields", async () => {
+  it("bypasses cache for bnmp_mandados and attaches lgpd_notice to bnmp_mandados, ceis_cnep_lookup, and datajud_processos", async () => {
     const cache = new MemoryCache(20, 60_000);
 
-    // Pre-populate legacy cache entries without lgpd_notice to verify cache-hit enrichment
+    // Legacy plaintext BNMP cache entries must NEVER be served (LGPD penal lookup bypass)
     cache.set("bnmp:legacy person:", {
       query: "Legacy Person",
-      results: { content: [] },
+      results: { content: [{ id: 999 }] },
       source: "BNMP — Banco Nacional de Mandados de Prisão (CNJ)",
-    });
-    const bnmpCached = await executeBnmp({ nome: "Legacy Person" }, cache);
-    expect(bnmpCached.ok).toBe(true);
-    expect(bnmpCached.data).toMatchObject({
-      query: "Legacy Person",
-      source: "BNMP — Banco Nacional de Mandados de Prisão (CNJ)",
-      lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
     });
 
     vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({}, 403))
       .mockResolvedValueOnce(jsonResponse({ content: [{ id: 1 }] }))
       .mockResolvedValueOnce(jsonResponse({}, 403));
+
+    const bnmpBypassed = await executeBnmp({ nome: "Legacy Person" }, cache);
+    expect(bnmpBypassed.ok).toBe(true);
+    expect(bnmpBypassed.data).toMatchObject({
+      query: "Legacy Person",
+      source: "BNMP",
+      lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+    });
+    expect((bnmpBypassed.data as { results?: unknown }).results).toBeUndefined();
 
     const bnmpLive = await executeTool("bnmp_mandados", { nome: "Joao Silva" }, apiConfig);
     expect(bnmpLive.ok).toBe(true);
@@ -282,9 +286,9 @@ describe("FND-0018 / TCK-0033: LGPD Privacy, DPO, ANPD Runbook & Art. 20 Homonym
       lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
     });
 
-    // CEIS/CNEP with key: cached hit + live hit
+    // CEIS/CNEP with key: cached hit + live hit (hashed SHA-256 key)
     process.env.TRANSPARENCIA_API_KEY = "transp-key";
-    cache.set("ceis_cnep:cnep:1:legacy corp", {
+    cache.set(buildHashedCacheKey("ceis_cnep", "cnep", "1", "legacy corp"), {
       query: "Legacy Corp",
       sanctions: { cnep: [] },
       databases_checked: ["cnep"],
@@ -316,9 +320,9 @@ describe("FND-0018 / TCK-0033: LGPD Privacy, DPO, ANPD Runbook & Art. 20 Homonym
       lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
     });
 
-    // DataJud: cached hit + live hit
+    // DataJud: cached hit + live hit (hashed SHA-256 key)
     process.env.DATAJUD_API_KEY = "cnj-key";
-    cache.set("datajud:api_publica_tjsp:10:joao souza", {
+    cache.set(buildHashedCacheKey("datajud", "api_publica_tjsp", "10", "joao souza"), {
       query: "Joao Souza",
       tribunal: "tjsp",
       results: { hits: { total: { value: 0 } } },

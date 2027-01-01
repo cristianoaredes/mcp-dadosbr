@@ -334,7 +334,8 @@ describe("TCK-0039 / FND-0024: CLI HTTP/SSE runtime, error paths & graceful shut
 
       const devLogs = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
       expect(devLogs).toContain("http.rate_limited");
-      expect(devLogs).toContain("127.0.0.1");
+      expect(devLogs).toContain("127.0.x.x");
+      expect(devLogs).not.toContain("127.0.0.1");
 
       // In production, rate-limited client IP must be masked in stderr logs
       errSpy.mockClear();
@@ -356,7 +357,7 @@ describe("TCK-0039 / FND-0024: CLI HTTP/SSE runtime, error paths & graceful shut
 
       const prodLogs = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
       expect(prodLogs).toContain("http.rate_limited");
-      expect(prodLogs).toContain('"[masked]"');
+      expect(prodLogs).toContain("127.0.x.x");
       expect(prodLogs).not.toContain("127.0.0.1");
     });
   });

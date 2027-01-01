@@ -333,7 +333,7 @@ describe("FND-0013 / TCK-0025: Observability (Logger, Tracing, RED Metrics, Auth
           reason: "invalid_credentials",
           authHeaderPresent: true,
           apiKeyHeaderPresent: false,
-          clientIp: "198.51.100.77",
+          clientIp: "198.51.x.x",
         },
       });
 

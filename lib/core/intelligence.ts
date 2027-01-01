@@ -10,6 +10,7 @@ import { TimeoutError } from '../shared/types/result.js';
 import { SEARCH } from '../shared/utils/constants.js';
 import { TIMEOUTS } from '../config/timeouts.js';
 import { createLogger } from '../infrastructure/logger.js';
+import { buildHashedCacheKey } from '../shared/cache-keys.js';
 import { maskCnpj, maskSensitiveText, summarizeQueryForLog } from '../shared/log-redaction.js';
 
 const intelligenceLogger = createLogger('intelligence');
@@ -76,6 +77,7 @@ export interface IntelligenceOptions {
   provider?: ProviderType;
   maxResultsPerQuery?: number;
   maxQueries?: number;
+  includePartners?: boolean;
   cachedCompanyData?: CNPJData; // Reuse company data if already fetched
   requestId?: string;
 }
@@ -248,8 +250,8 @@ async function executeIntelligenceInternal(
         requestId
       );
     } else {
-      // Try to get from cache first using normalized CNPJ key (matching lookup())
-      const cacheKey = `cnpj:${apiConfig.cnpjBaseUrl}:${normalizedCnpj}`;
+      // Try to get from cache first using normalized hashed CNPJ key (matching lookup())
+      const cacheKey = buildHashedCacheKey('cnpj', apiConfig.cnpjBaseUrl, normalizedCnpj);
       const cachedData = cache ? await cache.get<CNPJData>(cacheKey) : null;
 
       if (cachedData) {
@@ -285,8 +287,11 @@ async function executeIntelligenceInternal(
       requestId
     );
 
-    // Step 2: Build dorks based on company data
-    const dorks = buildDorks(companyData, options.categories);
+    // Step 2: Build dorks based on company data (server MCP_DISABLE_PARTNER_DORKS=true strictly overrides client request)
+    const disablePartnersEnv =
+      typeof process !== 'undefined' && process.env?.MCP_DISABLE_PARTNER_DORKS === 'true';
+    const includePartners = !disablePartnersEnv && options.includePartners !== false;
+    const dorks = buildDorks(companyData, options.categories, { includePartners });
     const maxQueries = options.maxQueries || SEARCH.DEFAULT_MAX_QUERIES;
     const selectedDorks = dorks.slice(0, maxQueries);
 
@@ -603,6 +608,10 @@ Note: Set TAVILY_API_KEY or PERPLEXITY_API_KEY on the server to enable web searc
         minimum: 1,
         maximum: 20,
         default: 10
+      },
+      include_partners: {
+        type: "boolean",
+        description: "Include nominal partner/QSA dorks sent to external search providers (default: true). When MCP_DISABLE_PARTNER_DORKS=true on the server, partner dorks are always disabled regardless of this flag (LGPD Art. 33)."
       }
     },
     required: ["cnpj"]

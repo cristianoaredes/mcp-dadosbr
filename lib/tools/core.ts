@@ -4,9 +4,10 @@
 
 import { registerTool } from "../core/registry.js";
 import { deduplicate, getPendingRequestCount, lookup } from "../core/lookup.js";
-import { CnpjSchema, CepSchema } from "../core/validation.js";
+import { CepSchema } from "../core/validation.js";
 import {
     CnpjIntelligenceSchema,
+    CnpjLookupSchema,
     CnpjSearchSchema,
     DORK_CATEGORIES,
     SEARCH_PROVIDERS,
@@ -16,20 +17,85 @@ import { SEARCH_TOOL, executeSearch } from "../core/search.js";
 import { CNPJ_INTELLIGENCE_TOOL, executeIntelligence } from "../core/intelligence.js";
 import { SequentialThinkingProcessor, SEQUENTIAL_THINKING_TOOL } from "../core/sequential-thinking.js";
 
+const CNPJ_PII_FIELDS = [
+    "qsa",
+    "QSA",
+    "socios",
+    "email",
+    "emails",
+    "correio_eletronico",
+    "telefone",
+    "telefones",
+    "ddd_telefone_1",
+    "ddd_telefone_2",
+    "ddd_fax",
+] as const;
+
+const CNPJ_NESTED_ESTABELECIMENTO_PII_FIELDS = [
+    "email",
+    "ddd1",
+    "telefone1",
+    "ddd2",
+    "telefone2",
+    "ddd_fax",
+    "fax",
+] as const;
+
+const CNPJ_NESTED_COMPANY_PII_FIELDS = ["members", "emails", "phones"] as const;
+
+export function minimizeCnpjPii(data: unknown): unknown {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return data;
+    }
+    const copy: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+    for (const field of CNPJ_PII_FIELDS) {
+        if (field in copy) {
+            delete copy[field];
+        }
+    }
+    if (copy.estabelecimento && typeof copy.estabelecimento === "object" && !Array.isArray(copy.estabelecimento)) {
+        const est = { ...(copy.estabelecimento as Record<string, unknown>) };
+        for (const field of CNPJ_NESTED_ESTABELECIMENTO_PII_FIELDS) {
+            if (field in est) {
+                delete est[field];
+            }
+        }
+        copy.estabelecimento = est;
+    }
+    if (copy.company && typeof copy.company === "object" && !Array.isArray(copy.company)) {
+        const comp = { ...(copy.company as Record<string, unknown>) };
+        for (const field of CNPJ_NESTED_COMPANY_PII_FIELDS) {
+            if (field in comp) {
+                delete comp[field];
+            }
+        }
+        copy.company = comp;
+    }
+    copy.pii_minimized = true;
+    return copy;
+}
+
 // ─── CNPJ Lookup ────────────────────────────────────────────────────────────
 
 registerTool({
     name: "cnpj_lookup",
-    description: "Look up Brazilian company information by CNPJ number",
+    description: "Look up Brazilian company information by CNPJ number. Set minimize_pii=true to strip partner (QSA) and contact fields (LGPD minimization).",
     inputSchema: {
         type: "object",
-        properties: { cnpj: { type: "string", description: "Brazilian CNPJ number (with or without formatting)" } },
+        properties: {
+            cnpj: { type: "string", description: "Brazilian CNPJ number (with or without formatting)" },
+            minimize_pii: { type: "boolean", description: "Strip QSA/partner and contact fields (email/phone) from the returned payload (default: false)", default: false },
+        },
         required: ["cnpj"],
     },
-    zodSchema: CnpjSchema,
+    zodSchema: CnpjLookupSchema,
     execute: async (args, apiConfig, cache) => {
-        const parsed = args as { cnpj: string };
-        return await lookup("cnpj", parsed.cnpj, apiConfig, cache);
+        const parsed = args as { cnpj: string; minimize_pii?: boolean };
+        const result = await lookup("cnpj", parsed.cnpj, apiConfig, cache);
+        if (result.ok && parsed.minimize_pii) {
+            return { ...result, data: minimizeCnpjPii(result.data) };
+        }
+        return result;
     },
 });
 
@@ -74,6 +140,7 @@ registerTool({
             max_results_per_query?: number;
             max_results?: number;
             max_queries?: number;
+            include_partners?: boolean;
         };
         return await executeIntelligence(
             {
@@ -82,6 +149,7 @@ registerTool({
                 provider: parsed.provider,
                 maxResultsPerQuery: parsed.max_results_per_query ?? parsed.max_results,
                 maxQueries: parsed.max_queries,
+                includePartners: parsed.include_partners,
             },
             apiConfig,
             cache,

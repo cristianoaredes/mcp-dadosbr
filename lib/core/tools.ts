@@ -92,8 +92,12 @@ function createObservedCache(cache: Cache, onHit: () => void): Cache {
       }
       return value;
     },
-    set: <T = unknown>(key: string, data: T): Promise<void> | void => cache.set(key, data),
+    set: <T = unknown>(key: string, data: T, ttlMs?: number): Promise<void> | void =>
+      cache.set(key, data, ttlMs),
   };
+  if (cache.delete) {
+    observed.delete = (key: string) => cache.delete!(key);
+  }
   if (cache.clear) {
     observed.clear = () => cache.clear!();
   }

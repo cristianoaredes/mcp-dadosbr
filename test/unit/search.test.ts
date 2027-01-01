@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { executeSearch } from '../../lib/core/search.js';
+import { buildHashedCacheKey } from '../../lib/shared/cache-keys.js';
 import { TavilyProvider, PerplexityProvider, getAvailableProvider, searchWithFallback, createProvider } from '../../lib/core/search-providers.js';
 import { MemoryCache } from '../../lib/core/cache.js';
 import { Result, RateLimitError } from '../../lib/shared/types/result.js';
@@ -41,7 +42,7 @@ describe('Search Functionality', () => {
           fetchedAt: new Date().toISOString()
         };
 
-        await cache.set('search:test query:5', cachedData);
+        await cache.set(buildHashedCacheKey('search', 'test query', '5'), cachedData);
 
         const result = await executeSearch('test query', 5, cache);
 

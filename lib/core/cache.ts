@@ -31,7 +31,9 @@ export class MemoryCache implements Cache {
     ttl: number = CACHE.DEFAULT_TTL_MS
   ) {
     this.maxSize = maxSize;
-    this.ttl = ttl;
+    this.ttl = Number.isFinite(ttl) && ttl > 0
+      ? Math.min(ttl, CACHE.MAX_TTL_MS)
+      : CACHE.DEFAULT_TTL_MS;
 
     // Optional: Start background cleanup
     if (process.env.MCP_CACHE_BACKGROUND_CLEANUP === "true") {
@@ -56,20 +58,30 @@ export class MemoryCache implements Cache {
     return entry.data as T;
   }
 
-  set<T = unknown>(key: string, data: T): void {
+  set<T = unknown>(key: string, data: T, ttlMs?: number): void {
     // Evict if at capacity and key doesn't exist
     if (this.cache.size >= this.maxSize && !this.cache.has(key)) {
       this.evictLRU();
     }
 
+    const effectiveTtl =
+      ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+        ? Math.min(ttlMs, this.ttl)
+        : this.ttl;
+
     // Set entry
     this.cache.set(key, {
       data,
-      expires: Date.now() + this.ttl,
+      expires: Date.now() + effectiveTtl,
     });
 
     // Update access order
     this.accessOrder.set(key, ++this.accessCounter);
+  }
+
+  delete(key: string): boolean {
+    this.accessOrder.delete(key);
+    return this.cache.delete(key);
   }
 
   private startBackgroundCleanup(): void {
@@ -131,7 +143,13 @@ export class MemoryCache implements Cache {
 
 // KV Cache adapter for Cloudflare Workers
 export class KVCache implements Cache {
-  constructor(private kv: KVNamespace, private ttl: number = CACHE.DEFAULT_TTL_MS) {}
+  private readonly ttl: number;
+
+  constructor(private kv: KVNamespace, ttl: number = CACHE.DEFAULT_TTL_MS) {
+    this.ttl = Number.isFinite(ttl) && ttl > 0
+      ? Math.min(ttl, CACHE.MAX_TTL_MS)
+      : MIN_KV_EXPIRATION_TTL_SECONDS * 1000;
+  }
 
   async get<T = unknown>(key: string): Promise<T | null> {
     const cached = await this.kv.get(key);
@@ -154,10 +172,14 @@ export class KVCache implements Cache {
     return null;
   }
 
-  async set<T = unknown>(key: string, data: T): Promise<void> {
+  async set<T = unknown>(key: string, data: T, ttlMs?: number): Promise<void> {
+    const requestedTtlMs =
+      ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+        ? Math.min(ttlMs, this.ttl)
+        : this.ttl;
     const effectiveTtlMs =
-      Number.isFinite(this.ttl) && this.ttl > 0
-        ? this.ttl
+      Number.isFinite(requestedTtlMs) && requestedTtlMs > 0
+        ? requestedTtlMs
         : MIN_KV_EXPIRATION_TTL_SECONDS * 1000;
     // Cloudflare KV rejects expirationTtl values below 60 seconds
     const expirationTtl = Math.max(
@@ -173,6 +195,11 @@ export class KVCache implements Cache {
       }),
       { expirationTtl }
     );
+  }
+
+  async delete(key: string): Promise<boolean> {
+    await this.kv.delete(key);
+    return true;
   }
 
   async clear(): Promise<void> {

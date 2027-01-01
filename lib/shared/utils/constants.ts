@@ -64,6 +64,12 @@ export const CACHE = {
   /** Default cache TTL in milliseconds (1 hour) */
   DEFAULT_TTL_MS: 60 * 60 * 1000,
 
+  /** Maximum allowed cache TTL in milliseconds (24 hours, LGPD retention cap) */
+  MAX_TTL_MS: 24 * 60 * 60 * 1000,
+
+  /** Short TTL in milliseconds for sensitive public lists (5 minutes) */
+  SENSITIVE_TTL_MS: 5 * 60 * 1000,
+
   /** Background cleanup interval in milliseconds (5 minutes) */
   CLEANUP_INTERVAL_MS: 5 * 60 * 1000,
 } as const;

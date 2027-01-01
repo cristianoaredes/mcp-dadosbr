@@ -28,8 +28,18 @@ export interface CNPJData {
   [key: string]: unknown; // Allow other properties
 }
 
-export function buildDorks(cnpjData: CNPJData, categories?: DorkCategory[]): DorkTemplate[] {
+export interface BuildDorksOptions {
+  /** Include nominal partner/QSA dorks in `partners` and `social_media` categories (default: true). */
+  includePartners?: boolean;
+}
+
+export function buildDorks(
+  cnpjData: CNPJData,
+  categories?: DorkCategory[],
+  options?: BuildDorksOptions
+): DorkTemplate[] {
   const allDorks: DorkTemplate[] = [];
+  const includePartners = options?.includePartners !== false;
 
   // Support both API formats: open.cnpja.com and others
   const cnpj = cnpjData.cnpj || cnpjData.taxId || '';
@@ -177,8 +187,8 @@ export function buildDorks(cnpjData: CNPJData, categories?: DorkCategory[]): Dor
     }
   }
 
-  // PARTNERS - Search for company partners/directors
-  if (includeCategory('partners') && qsa && qsa.length > 0) {
+  // PARTNERS - Search for company partners/directors (opt-out supported for LGPD minimization)
+  if (includePartners && includeCategory('partners') && qsa && qsa.length > 0) {
     // Limit to first 3 partners to avoid too many queries
     const topPartners = qsa.slice(0, 3);
 
@@ -276,8 +286,8 @@ export function buildDorks(cnpjData: CNPJData, categories?: DorkCategory[]): Dor
     }
   }
 
-  // OSINT-BRAZUCA Enhanced Dorks — Partner Background
-  if (includeCategory('partners') && qsa && qsa.length > 0) {
+  // OSINT-BRAZUCA Enhanced Dorks — Partner Background (opt-out supported for LGPD minimization)
+  if (includePartners && includeCategory('partners') && qsa && qsa.length > 0) {
     const topPartners = qsa.slice(0, 2);
     topPartners.forEach((socio: { nome?: string; nome_socio?: string; qualificacao?: string; person?: { name?: string } }) => {
       const nomeSocio = socio.nome_socio || socio.nome || socio.person?.name;
@@ -443,8 +453,8 @@ export function buildDorks(cnpjData: CNPJData, categories?: DorkCategory[]): Dor
       });
     }
 
-    // Partner social media OSINT
-    if (qsa && qsa.length > 0) {
+    // Partner social media OSINT (opt-out supported for LGPD minimization)
+    if (includePartners && qsa && qsa.length > 0) {
       const topPartners = qsa.slice(0, 2);
       topPartners.forEach((socio: { nome?: string; nome_socio?: string; person?: { name?: string } }) => {
         const nomeSocio = socio.nome_socio || socio.nome || socio.person?.name;

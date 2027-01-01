@@ -8,7 +8,7 @@
 - **Transportes (`npm run test:transport`):** `29` ferramentas + `5` MCP Apps + `101` chamadas `stdio` e `HTTP/SSE`
 - **TypeScript:** Strict mode ✅ (`tsc` + `tsc -p tsconfig.worker.json`)
 - **Thread-Safe:** 100% ✅
-- **LGPD Compliant:** ✅
+- **Controles técnicos LGPD:** mascaramento de logs, hash SHA-256 em chaves de cache pessoais e avisos Art. 20/33 (conformidade legal plena depende da operação — veja [`PRIVACY.md`](../../../PRIVACY.md))
 - **Production Ready:** ✅
 
 ### Melhorias Recentes
@@ -175,11 +175,11 @@ interface CacheMetrics {
 
 ## Segurança
 
-### PII Protection (LGPD)
-- ✅ **Logger:** Máscara automática de CNPJ, CPF, email, telefone
+### PII Protection (Controles Técnicos — LGPD)
+- ✅ **Logger:** Máscara automática de CNPJ, CPF, email, telefone e `clientIp` (independente de `NODE_ENV`)
 - ✅ **API Keys:** Remove de logs (`apiKey`, `token`, `password`)
-- ✅ **Sanitização:** Nested objects e arrays
-- ✅ **Compliant:** LGPD Brazilian privacy law
+- ✅ **Cache:** Chaves pessoais/de busca com hash SHA-256, `delete(key)`, teto de TTL (24h) e bypass/TTL curto para consultas penais ou com CPF
+- ⚠️ **Governança:** Estes controles técnicos apoiam a conformidade, mas **não garantem conformidade LGPD automática** — o operador deve definir base legal, retenção, DPO (`MCP_DPO_CONTACT`) e salvaguardas de transferência internacional (veja [`PRIVACY.md`](../../../PRIVACY.md))
 
 ### Thread Safety
 - ✅ **Circuit Breaker:** async-mutex para estado compartilhado

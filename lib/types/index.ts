@@ -67,7 +67,8 @@ export interface CacheEntry {
 
 export interface Cache {
   get<T = unknown>(key: string): Promise<T | null> | T | null;
-  set<T = unknown>(key: string, data: T): Promise<void> | void;
+  set<T = unknown>(key: string, data: T, ttlMs?: number): Promise<void> | void;
+  delete?(key: string): Promise<boolean> | boolean;
   clear?(): Promise<void> | void;
 }
 

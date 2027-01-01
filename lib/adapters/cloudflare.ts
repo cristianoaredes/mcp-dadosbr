@@ -1,6 +1,6 @@
 import { createMCPServer } from "../core/mcp-server.js";
 import { KVCache } from "../core/cache.js";
-import { resolveApiConfig, SERVER_VERSION } from "../config/index.js";
+import { resolveApiConfig, resolveCacheTTL, SERVER_VERSION } from "../config/index.js";
 import { TOOL_DEFINITIONS, executeTool } from "../core/tools.js";
 import { ServerConfig, MCPRequest, MCPResponse } from "../types/index.js";
 import { TIMEOUTS } from "../config/timeouts.js";
@@ -39,6 +39,7 @@ export interface Env {
   MCP_API_KEY?: string;
   MCP_ALLOWED_ORIGINS?: string;
   MCP_DISABLE_RATE_LIMIT?: string;
+  MCP_DISABLE_PARTNER_DORKS?: string;
   MCP_TRUST_X_FORWARDED_FOR?: string;
   MCP_MAX_TOOL_OUTPUT_CHARS?: string;
   MCP_KV?: KVNamespace;
@@ -53,6 +54,7 @@ const WORKER_ENV_KEYS = [
   "PERPLEXITY_API_KEY",
   "TRANSPARENCIA_API_KEY",
   "DATAJUD_API_KEY",
+  "MCP_DISABLE_PARTNER_DORKS",
 ] as const;
 
 /**
@@ -267,7 +269,7 @@ export async function handleMCPRequest(
     transport: env.MCP_TRANSPORT || "http",
     httpPort: parseInt(env.MCP_HTTP_PORT || "8787"),
     cacheSize: parseInt(env.MCP_CACHE_SIZE || String(CACHE.DEFAULT_SIZE)),
-    cacheTTL: parseInt(env.MCP_CACHE_TTL || String(CACHE.DEFAULT_TTL_MS)),
+    cacheTTL: resolveCacheTTL(env.MCP_CACHE_TTL),
     apiTimeout: TIMEOUTS.HTTP_REQUEST_MS,
   };
 

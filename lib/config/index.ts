@@ -190,13 +190,24 @@ function loadApiConfiguration(): ApiConfig {
   return validateAndNormalizeApiConfig(config);
 }
 
+/**
+ * Parse and clamp MCP_CACHE_TTL to a safe positive range capped at CACHE.MAX_TTL_MS (24h).
+ */
+export function resolveCacheTTL(raw?: string | number): number {
+  const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return CACHE.DEFAULT_TTL_MS;
+  }
+  return Math.min(parsed, CACHE.MAX_TTL_MS);
+}
+
 export function loadServerConfiguration(): ServerConfig {
   return {
     transport: process.env.MCP_TRANSPORT || "stdio",
     httpPort: parseInt(process.env.MCP_HTTP_PORT || "3000"),
     httpHost: process.env.MCP_HTTP_HOST?.trim() || "127.0.0.1",
     cacheSize: parseInt(process.env.MCP_CACHE_SIZE || String(CACHE.DEFAULT_SIZE)),
-    cacheTTL: parseInt(process.env.MCP_CACHE_TTL || String(CACHE.DEFAULT_TTL_MS)),
+    cacheTTL: resolveCacheTTL(process.env.MCP_CACHE_TTL),
     apiTimeout: parseInt(process.env.MCP_API_TIMEOUT || String(TIMEOUTS.HTTP_REQUEST_MS)),
   };
 }
