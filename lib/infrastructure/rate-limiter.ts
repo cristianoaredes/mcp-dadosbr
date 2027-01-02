@@ -4,6 +4,9 @@
  */
 
 import { TIMEOUTS } from "../config/timeouts.js";
+import { createLogger } from "./logger.js";
+
+const rateLimiterLogger = createLogger("rate-limiter");
 
 export interface RateLimiterConfig {
   windowMs: number;      // Time window in milliseconds
@@ -21,6 +24,7 @@ export class RateLimiter {
   private clients = new Map<string, ClientRecord>();
   private config: RateLimiterConfig;
   private cleanupTimer?: ReturnType<typeof setInterval>;
+  private lastCleanupAt = 0;
 
   constructor(config: RateLimiterConfig) {
     this.config = config;
@@ -44,8 +48,15 @@ export class RateLimiter {
     // No record or window expired - allow and create/reset
     if (!record || now >= record.resetTime) {
       const maxClients = this.config.maxClients ?? 10_000;
-      if (this.clients.size >= maxClients && !this.clients.has(clientId)) {
-        this.cleanup();
+      if (record) {
+        // Delete before re-inserting so Map insertion order moves to newest.
+        this.clients.delete(clientId);
+      } else if (this.clients.size >= maxClients) {
+        // Throttle full O(N) sweeps under cardinality floods.
+        const minCleanupIntervalMs = Math.min(TIMEOUTS.RATE_LIMIT_CLEANUP_MS, Math.max(1000, this.config.windowMs / 4));
+        if (now - this.lastCleanupAt >= minCleanupIntervalMs) {
+          this.cleanup();
+        }
         if (this.clients.size >= maxClients) {
           const oldestKey = this.clients.keys().next().value;
           if (oldestKey !== undefined) {
@@ -107,6 +118,7 @@ export class RateLimiter {
    */
   private cleanup(): void {
     const now = Date.now();
+    this.lastCleanupAt = now;
     let cleanedCount = 0;
 
     for (const [clientId, record] of this.clients.entries()) {
@@ -117,8 +129,8 @@ export class RateLimiter {
     }
 
     // Only log cleanup in debug mode to avoid exposing client tracking info
-    if (cleanedCount > 0 && process.env.NODE_ENV !== 'production') {
-      console.error(`[RateLimiter] Cleaned up ${cleanedCount} expired entries`);
+    if (cleanedCount > 0 && typeof process !== "undefined" && process.env?.NODE_ENV !== "production") {
+      rateLimiterLogger.debug("rate_limiter.cleanup", { cleanedCount });
     }
   }
 

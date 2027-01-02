@@ -7,6 +7,7 @@ import { handleMCPRequest } from '../adapters/cloudflare.js';
 import { createLogger } from '../infrastructure/logger.js';
 import type { RequestContext } from '../infrastructure/tracing.js';
 import { maskSensitiveText } from '../shared/log-redaction.js';
+import { BodySizeLimitError, readBodyTextBounded } from '../shared/bounded-read.js';
 import { MCPRequest } from '../types/index.js';
 import {
   SearchRequestBody,
@@ -43,10 +44,11 @@ const MAX_REST_BODY_BYTES = 1024 * 1024; // 1 MB
 async function parseJsonBody<T>(
   request: Request
 ): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
-  const contentLengthHeader = request.headers?.get('content-length');
-  if (contentLengthHeader) {
-    const parsedLen = Number.parseInt(contentLengthHeader, 10);
-    if (Number.isFinite(parsedLen) && parsedLen > MAX_REST_BODY_BYTES) {
+  let raw: string;
+  try {
+    raw = await readBodyTextBounded(request, MAX_REST_BODY_BYTES, 'Request body');
+  } catch (error: unknown) {
+    if (error instanceof BodySizeLimitError) {
       return {
         ok: false,
         response: new Response(
@@ -55,21 +57,7 @@ async function parseJsonBody<T>(
         ),
       };
     }
-  }
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch (error: unknown) {
     throw error;
-  }
-  if (new TextEncoder().encode(raw).byteLength > MAX_REST_BODY_BYTES) {
-    return {
-      ok: false,
-      response: new Response(
-        JSON.stringify({ error: 'Payload Too Large', message: 'Request body exceeds 1MB limit' }),
-        { status: 413, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-      ),
-    };
   }
   let parsed: unknown;
   try {

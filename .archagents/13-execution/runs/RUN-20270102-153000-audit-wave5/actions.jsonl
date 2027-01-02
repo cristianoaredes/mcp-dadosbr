@@ -1,0 +1,6 @@
+{"timestamp":"2027-01-02T17:54:30Z","event":"autonomy_decision","autonomy_level":"L3","source":"flag:--auto+human-briefing-confirm","gate_status":"flow"}
+{"timestamp":"2027-01-02T17:55:00Z","event":"design_approved","design":"DES-0056","tickets":"TCK-0058..0073","gate_status":"flow"}
+{"timestamp":"2027-01-02T18:11:49Z","event":"verification_passed","step":"local_gates_r1","tests":"574/574","build":"ok","build_worker":"ok","worker_node_imports":0,"gate_status":"flow"}
+{"timestamp":"2027-01-02T18:24:13Z","event":"p10_round_1","verifier":"11219d5e","verdict":"rejected","blocking":5,"gate_status":"flow"}
+{"timestamp":"2027-01-02T18:26:31Z","event":"verification_passed","step":"local_gates_r2","tests":"575/575","coverage":"92.36/83.61/95.10/93.57","transport":"pass","prod_audit":0,"secret_scan":"clean","gate_status":"flow"}
+{"timestamp":"2027-01-02T18:27:44Z","event":"p10_round_2","verifier":"11219d5e","verdict":"approved-with-notes","gate_status":"flow"}

@@ -16,6 +16,7 @@ export class CircuitBreaker {
   private lastFailureTime = 0;
   private state: CircuitState = 'CLOSED';
   private halfOpenAttempts = 0;
+  private generation = 0;
   private readonly config: CircuitBreakerConfig;
 
   constructor(config?: Partial<CircuitBreakerConfig>) {
@@ -40,6 +41,7 @@ export class CircuitBreaker {
       // Transition to HALF_OPEN
       this.state = 'HALF_OPEN';
       this.halfOpenAttempts = 0;
+      this.generation++;
     }
 
     // Execute in HALF_OPEN state
@@ -50,23 +52,37 @@ export class CircuitBreaker {
       this.halfOpenAttempts++;
     }
 
+    const requestGeneration = this.generation;
+
     try {
       const result = await fn();
-      this.onSuccess();
+      this.onSuccess(requestGeneration);
       return result;
     } catch (error) {
-      this.onFailure();
+      this.onFailure(requestGeneration);
       throw error;
     }
   }
 
-  private onSuccess(): void {
+  private onSuccess(requestGeneration: number): void {
+    // Ignore stale in-flight completions from an earlier epoch so a slow
+    // request started before OPEN cannot close an active outage breaker.
+    if (requestGeneration !== this.generation) {
+      return;
+    }
+    const changed = this.state !== 'CLOSED' || this.failures !== 0;
     this.failures = 0;
     this.halfOpenAttempts = 0;
     this.state = 'CLOSED';
+    if (changed) {
+      this.generation++;
+    }
   }
 
-  private onFailure(): void {
+  private onFailure(requestGeneration: number): void {
+    if (requestGeneration !== this.generation) {
+      return;
+    }
     this.failures++;
     this.lastFailureTime = Date.now();
 
@@ -74,8 +90,10 @@ export class CircuitBreaker {
       // Failed in HALF_OPEN, go back to OPEN
       this.state = 'OPEN';
       this.halfOpenAttempts = 0;
+      this.generation++;
     } else if (this.failures >= this.config.failureThreshold) {
       this.state = 'OPEN';
+      this.generation++;
     }
   }
 
@@ -97,6 +115,7 @@ export class CircuitBreaker {
     this.lastFailureTime = 0;
     this.state = 'CLOSED';
     this.halfOpenAttempts = 0;
+    this.generation++;
   }
 }
 

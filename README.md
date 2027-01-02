@@ -158,7 +158,7 @@ O que muda entre os modos é onde o servidor executa e se o cliente recebe os pa
 
 **Pré-requisito:** Node.js **22.12 ou posterior na linha 22**, **24** ou **26** (`engines.node` em [`package.json`](package.json#L122-L124)).
 
-### 1. Início rápido via npm (`0.6.0` no npm; `0.7.0` via código-fonte)
+### 1. Início rápido via npm (`0.7.0`)
 
 Em clientes que utilizam `mcpServers` (Claude Desktop, Cursor, Windsurf, Claude Code e compatíveis), adicione:
 
@@ -246,7 +246,7 @@ Ou crie um `.mcprc.json` baseado em [`.mcprc.example.json`](.mcprc.example.json)
 }
 ```
 
-**Hosts permitidos na allowlist SSRF** ([`lib/config/index.ts`](lib/config/index.ts#L17-L33) — somente HTTPS, exceto `localhost`/`127.0.0.1`):
+**Hosts permitidos na allowlist SSRF** ([`lib/config/shared.ts`](lib/config/shared.ts) — somente HTTPS; `localhost`/`127.0.0.1` apenas quando `NODE_ENV` é `development` ou `test`):
 
 - **CNPJ:** `api.opencnpj.org`, `receitaws.com.br`, `www.receitaws.com.br`, `brasilapi.com.br`, `publica.cnpj.ws`, `minhareceita.org`, `localhost`, `127.0.0.1`
 - **CEP:** `opencep.com`, `viacep.com.br`, `brasilapi.com.br`, `cep.awesomeapi.com.br`, `localhost`, `127.0.0.1`
@@ -266,12 +266,26 @@ Ou crie um `.mcprc.json` baseado em [`.mcprc.example.json`](.mcprc.example.json)
 | `MCP_HTTP_PORT` | `3000` | Porta TCP usada quando `MCP_TRANSPORT=http`. |
 | `MCP_HTTP_HOST` | `127.0.0.1` | Host de bind do modo HTTP/SSE (endereços não-loopback exigem `MCP_API_KEY`). |
 | `MCP_API_KEY` | *(nenhum)* | Chave de autenticação (`Authorization: Bearer` ou `X-API-Key`) obrigatória ao expor HTTP/SSE fora de loopback e opcional em loopback. |
-| `MCP_CACHE_SIZE` / `MCP_CACHE_TTL` | `256` / `3600000` ms | Capacidade e TTL (ms) do cache em memória do CLI. |
+| `MCP_ALLOWED_ORIGINS` | *(loopback em local)* | Lista separada por vírgula de origens permitidas em CORS (recomendada em ambientes locais multi-app). |
+| `MCP_ALLOWED_HOSTS` | *(loopback em local)* | Lista separada por vírgula de cabeçalhos `Host` permitidos (anti-DNS-rebinding). |
+| `MCP_MAX_SSE_SESSIONS` | `100` | Teto de sessões SSE simultâneas no servidor HTTP/SSE local. |
+| `MCP_MAX_TOOL_OUTPUT_CHARS` | `100000` | Limite máximo de caracteres na saída JSON serializada das tools MCP (mínimo `1024`). |
+| `MCP_TOOL_RATE_LIMIT_MAX` | `120` | Limite de chamadas de tools por sessão/janela no dispatcher MCP. |
+| `MCP_DISABLE_RATE_LIMIT` | `false` | Se `true`, desativa rate limit no Worker. |
+| `MCP_TRUST_X_FORWARDED_FOR` | `false` | Se `true`, considera `X-Forwarded-For` no rate limit do Worker. |
+| `MCP_DISABLE_PARTNER_DORKS` | `false` | Se `true`, suprime nomes de sócios (QSA) em dorks de `cnpj_intelligence`. |
+| `MCP_DPO_CONTACT` | *(nenhum)* | Contato institucional do Encarregado/DPO exposto em `GET /` no Worker (LGPD Art. 41). |
+| `MCP_CACHE_SIZE` / `MCP_CACHE_TTL` | `256` / `3600000` ms | Capacidade e TTL (ms) do cache (teto de `86400000` ms / 24h). |
 | `MCP_CACHE_BACKGROUND_CLEANUP` | `false` | Se `true`, ativa limpeza periódica em segundo plano do cache. |
 | `MCP_API_TIMEOUT` | `8000` ms | Timeout (ms) das requisições HTTP de saída. |
+| `MCP_SEARCH_TIMEOUT` / `MCP_INTELLIGENCE_TIMEOUT` | `10000` / `25000` ms | Timeouts (ms) de buscas individuais e da orquestração `cnpj_intelligence`. |
+| `MCP_CIRCUIT_BREAKER_TIMEOUT` / `MCP_DEDUP_TIMEOUT` | `30000` / `30000` ms | Janela de reset do circuit breaker e timeout de deduplicação (ms). |
+| `MCP_SSE_TIMEOUT` / `MCP_PING_INTERVAL` | `50000` / `30000` ms | Timeout e intervalo de heartbeat SSE no Cloudflare Worker (ms). |
+| `MCP_RATE_LIMIT_WINDOW` / `MCP_RATE_LIMIT_CLEANUP_INTERVAL` | `60000` / `60000` ms | Janela e intervalo de limpeza do rate limiter (ms). |
 | `MCP_INTELLIGENCE_CONCURRENCY` | `3` | Limite de buscas simultâneas em `cnpj_intelligence`. |
+| `LOG_LEVEL` | `info` (`debug` em dev) | Nível mínimo dos logs JSON estruturados em `stderr` (`debug`/`info`/`warn`/`error`). |
 | `DISABLE_THOUGHT_LOGGING` | `false` | Se `true`, suprime log de pensamentos de `sequentialthinking` no `stderr`. |
-| `NODE_ENV` | *(não definido)* | Em `production`, desativa logs `[DEBUG]` no `stderr` e mascara IPs nas mensagens de rate limit. |
+| `NODE_ENV` | *(não definido)* | Em `production`, desativa logs de debug, impede loopback na allowlist SSRF e mascara dados. |
 
 Para deploy serverless no Cloudflare Workers, consulte [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) e os scripts `npm run build:worker`, `npm run deploy` e `npm run deploy:staging`.
 
@@ -292,7 +306,7 @@ flowchart LR
 
 - **Contrato `structuredContent` + fallback textual ([`lib/core/mcp-server.ts`](lib/core/mcp-server.ts#L186-L223)):** toda chamada bem-sucedida devolve o JSON serializado em `content[0].text`. Quando o cliente negocia `extensions["io.modelcontextprotocol/ui"]` com `text/html;profile=mcp-app`, o servidor acrescenta `structuredContent`: `{ items, source }` no IBGE, `{ ...result.data, provenance: result.source }` em Querido Diário/BACEN/PNCP, e `{ profile }` (via [`readCnpjProfile`](lib/shared/cnpj-profile.ts)) no CNPJ.
 - **Integridade do transporte `stdio` ([`lib/core/tools.ts`](lib/core/tools.ts#L44-L51)):** `stdout` é reservado exclusivamente a mensagens JSON-RPC; logs de inicialização, depuração e métricas periódicas (a cada 100 requisições) são gravados em `stderr`. O teste [`test/integration/transports.mjs`](test/integration/transports.mjs#L87-L100) valida 101 chamadas consecutivas sem erro de enquadramento.
-- **Resiliência HTTP ([`lib/core/http-client.ts`](lib/core/http-client.ts)):** backoff exponencial (1s, 2s, 4s) para erros transitórios (`429`, `500`, `502`, `503`, `504` e falhas de rede), circuit breaker global, deduplicação de requisições em andamento (janela de 30s em `cnpj_lookup`/`cep_lookup`) e tratamento explícito de HTTP `204` como página vazia no modo filtrado do PNCP.
+- **Resiliência HTTP ([`lib/core/http-client.ts`](lib/core/http-client.ts)):** backoff exponencial com equal jitter para erros transitórios (`429`, `500`, `502`, `503`, `504` e falhas de rede), circuit breaker particionado por origem upstream (`getUpstreamKey`, com controle de geração contra transições obsoletas), leitura streaming com teto de bytes, proteção SSRF em redirects (`redirect: "manual"`), deduplicação de requisições em andamento (janela de 30s) e tratamento explícito de HTTP `204` como página vazia no modo filtrado do PNCP.
 - **Empacotamento seguro dos MCP Apps ([`scripts/build-apps.mjs`](scripts/build-apps.mjs#L13-L42)):** `esbuild` gera bundles IIFE minificados e embute CSS/JS nos templates HTML verificando marcadores obrigatórios e bloqueando `</script` ou `</style` no conteúdo inline.
 
 ---
@@ -332,10 +346,10 @@ Conheça mais sobre a camada de governança em **[orqo.pro](https://orqo.pro/)**
 Não. Os cinco MCP Apps (`ibge_localidades`, `querido_diario`, `bacen_taxas`, `pncp_licitacoes`, `cnpj_lookup`), além de `cep_lookup`, `cpf_validate`, `cnae_ncm_lookup`, `feriados_ddd_lookup`, `ibge_indicadores`, `bcb_olinda`, `sistema_financeiro_lookup`, `fipe_veiculos`, `domain_whois`, `cnes_saude`, `consumidor_reclamacoes`, `procurados_lookup`, `lista_suja_lookup`, `tcu_certidoes`, `strategic_osint_prompt` e `sequentialthinking`, funcionam sem nenhuma credencial. Chaves opcionais ampliam o alcance para Portal da Transparência, DataJud e busca web.
 
 **Qual versão estou usando via `npx -y @aredes.me/mcp-dadosbr`?**
-A tag `latest` do [npm](https://www.npmjs.com/package/@aredes.me/mcp-dadosbr) entrega a versão `0.6.0` (23 ferramentas). Para testar as **29 ferramentas** da `0.7.0` (`tcu_certidoes`, `cnae_ncm_lookup`, `sistema_financeiro_lookup`, `feriados_ddd_lookup`, `bcb_olinda`, `ibge_indicadores`) e as correções E2E do PR #28 antes da nova release no GitHub/npm, compile a partir do código-fonte (`npm ci && npm run build`) e aponte o cliente para `build/lib/adapters/cli.js`.
+A tag `latest` do [npm](https://www.npmjs.com/package/@aredes.me/mcp-dadosbr) entrega a versão **`0.7.0`** (**29 ferramentas** e os **5 MCP Apps HTML** em `build/lib/apps/`). Para testar alterações ainda não lançadas no branch `main`, compile a partir do código-fonte (`npm ci && npm run build`) e aponte o cliente para `build/lib/adapters/cli.js`.
 
 **Como configuro no Claude Desktop, Cursor ou VS Code?**
-Adicione o bloco `mcpServers` apontando para `npx -y @aredes.me/mcp-dadosbr` (para `0.6.0`) ou `"command": "node"` com `/caminho/absoluto/mcp-dadosbr/build/lib/adapters/cli.js` (para `0.7.0` em `stdio`). Exemplos prontos por cliente e via `HTTP/SSE` estão em [`docs/MCP_CLIENT_INTEGRATION.md`](docs/MCP_CLIENT_INTEGRATION.md).
+Adicione o bloco `mcpServers` apontando para `npx -y @aredes.me/mcp-dadosbr` ou `"command": "node"` com `/caminho/absoluto/mcp-dadosbr/build/lib/adapters/cli.js` (em `stdio`). Exemplos prontos por cliente e via `HTTP/SSE` estão em [`docs/MCP_CLIENT_INTEGRATION.md`](docs/MCP_CLIENT_INTEGRATION.md).
 
 **Quais fontes oficiais o MCP DadosBR consulta?**
 OpenCNPJ/OpenCEP (ou provedores da allowlist HTTPS), IBGE (Localidades e Agregados v3), Banco Central (BCData/SGS e Olinda PTAX/Focus), PNCP (Lei 14.133/2021), Querido Diário (OKBR), TCU Consulta Consolidada, CNJ DataJud e BNMP, Portal da Transparência (CGU), MTE (CSV oficial da Lista Suja), DataSUS (CNES), BrasilAPI (CNAE, NCM, FIPE, SFN/Pix/CVM, feriados e DDD), OAB (CNA), MJSP (Projeto Captura) e Registro.br/RDAP.

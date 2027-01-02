@@ -274,7 +274,7 @@ describe("FND-0013 / TCK-0025: Observability (Logger, Tracing, RED Metrics, Auth
       for (let i = 0; i < 100; i++) {
         await executeTool("cpf_validate", { cpf: "52998224725" }, apiConfig);
       }
-      expect(errSpy).toHaveBeenCalledWith(expect.stringMatching(/^\[metrics\] requests=100 /));
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('"message":"tools.metrics_summary"'));
     });
   });
 

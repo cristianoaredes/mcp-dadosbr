@@ -8,7 +8,10 @@
 import type { ZodType } from "zod";
 import type { RequestContext } from "../infrastructure/tracing.js";
 import type { SequentialThinkingProcessor } from "./sequential-thinking.js";
+import { createLogger } from "../infrastructure/logger.js";
 import { Cache, LookupResult, ApiConfig } from "../types/index.js";
+
+const registryLogger = createLogger("registry");
 
 export interface ToolExecutionContext {
     sessionId?: string;
@@ -32,7 +35,7 @@ const registry = new Map<string, ToolHandler>();
  */
 export function registerTool(tool: ToolHandler): void {
     if (registry.has(tool.name)) {
-        console.warn(`[registry] Tool "${tool.name}" already registered, overwriting.`);
+        registryLogger.warn("registry.tool_overwrite", { tool: tool.name });
     }
     registry.set(tool.name, tool);
 }

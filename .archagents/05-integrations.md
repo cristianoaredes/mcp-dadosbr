@@ -1,6 +1,6 @@
 # Integrações
 
-Base revisada: `133dbd5` (`0.7.0`, `SPC-0001`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5 — `httpJson()` com `redirect: "manual"`, bloqueio SSRF/auth-header em redirects, `readResponseJsonBounded`, cancelamento de body `!ok`, `AbortSignal` no sleep de retry, `CircuitBreaker` com `generation`, `datajud`/`bnmp` roteados por `httpJson()` e `lista_suja`/`procurados` sem cache vazio).
 
 - **CNPJ e CEP (configuráveis com allowlist SSRF):** padrão `https://api.opencnpj.org/` e `https://opencep.com/v1/`, com hosts adicionais permitidos em `lib/config/index.ts` (ReceitaWS, BrasilAPI, CNPJ.ws, Minha Receita, ViaCEP, AwesomeAPI).
 - **IBGE Localidades & Indicadores:** `https://servicodados.ibge.gov.br/api/v1/localidades` (sem chave) para regiões/UFs/municípios (com filtro acento/case-insensitive e paginação opcional em `TCK-0023`); `https://servicodados.ibge.gov.br/api/v2/cnae` para hierarquia CNAE `v2` (`cnae_ncm_lookup`); e `https://servicodados.ibge.gov.br/api/v3/agregados` para População (`6579/9324`) e PIB (`5938/37`) por UF (`N3`) ou município (`N6`) em `ibge_indicadores`.

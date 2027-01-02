@@ -10,6 +10,7 @@ import {
   sanitizeUntrustedText,
   UNTRUSTED_EXTERNAL_DATA_NOTICE,
 } from "../shared/agentic-guard.js";
+import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import { attachLgpdNotice } from "../shared/compliance-notices.js";
 import { Cache, LookupResult } from "../types/index.js";
 
@@ -66,7 +67,7 @@ export async function executeTcuCertidoes(
   }
 
   const cleanCnpj = parsed.data.cnpj;
-  const cacheKey = `tcu_certidoes:${cleanCnpj}`;
+  const cacheKey = buildHashedCacheKey("tcu_certidoes", cleanCnpj);
 
   if (cache) {
     const cached = await cache.get<Record<string, unknown>>(cacheKey);

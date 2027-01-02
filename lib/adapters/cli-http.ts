@@ -516,10 +516,18 @@ export function createCliHttpApp(options: CliHttpOptions): CliHttpContext {
         requestContext.requestId,
       );
 
+      let closingSession = false;
       transport.onclose = () => {
+        if (closingSession) return;
+        closingSession = true;
         debug(`SSE transport closed for session ${sessionId}`);
         if (sessionId) {
           transports.delete(sessionId);
+        }
+        try {
+          void sessionServer?.close?.()?.catch?.(() => {});
+        } catch {
+          // Ignore close errors during disconnect cleanup
         }
         cliHttpLogger.info(
           "sse.session_closed",

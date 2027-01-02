@@ -45,10 +45,15 @@ let lastMetricsLog = 0;
 function logPerformanceMetrics(): void {
   const uptime = (Date.now() - metrics.startTime) / 1000;
   const avgTime = metrics.requests > 0 ? metrics.totalTime / metrics.requests : 0;
-  // The Node stdio transport reserves stdout for JSON-RPC.
-  console.error(
-    `[metrics] requests=${metrics.requests} cache_hits=${metrics.cacheHits} errors=${metrics.errors} avg_time=${avgTime.toFixed(0)}ms uptime=${uptime.toFixed(0)}s tools=${getToolCount()}`
-  );
+  // The Node stdio transport reserves stdout for JSON-RPC; createLogger writes to stderr.
+  toolsLogger.info("tools.metrics_summary", {
+    requests: metrics.requests,
+    cacheHits: metrics.cacheHits,
+    errors: metrics.errors,
+    avgTimeMs: Math.round(avgTime),
+    uptimeSeconds: Math.round(uptime),
+    tools: getToolCount(),
+  });
 }
 
 function recordMetrics(

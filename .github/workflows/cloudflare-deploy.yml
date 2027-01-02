@@ -31,6 +31,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     name: Deploy to Cloudflare Workers
+    environment: ${{ github.event.inputs.environment || 'staging' }}
     runs-on: [self-hosted, linux, x64, dadosbr-ubuntu-24.04]
 
     steps:
@@ -73,8 +74,10 @@ jobs:
 
       - name: Get worker URL
         id: get_url
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment || 'staging' }}
         run: |
-          ENV="${{ github.event.inputs.environment || 'staging' }}"
+          ENV="$TARGET_ENV"
 
           # Get worker name from wrangler.toml
           if [ "$ENV" = "production" ]; then
@@ -94,9 +97,8 @@ jobs:
         if: success()
         env:
           MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
+          WORKER_URL: ${{ steps.get_url.outputs.worker_url }}
         run: |
-          WORKER_URL="${{ steps.get_url.outputs.worker_url }}"
-
           echo "🧪 Testing deployment at $WORKER_URL"
           echo "⏳ Waiting for deployment to propagate..."
 
@@ -158,18 +160,21 @@ jobs:
 
       - name: Create deployment summary
         if: always() && github.ref == 'refs/heads/main'
+        env:
+          WORKER_URL: ${{ steps.get_url.outputs.worker_url }}
+          TARGET_ENV: ${{ github.event.inputs.environment || 'staging' }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_STATUS: ${{ job.status }}
         run: |
-          WORKER_URL="${{ steps.get_url.outputs.worker_url }}"
-
           echo "## 🚀 Cloudflare Workers Deployment" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ github.event.inputs.environment || 'staging' }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Worker Name:** mcp-dadosbr-aredes-${{ github.event.inputs.environment || 'staging' }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Status:** ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** $TARGET_ENV" >> $GITHUB_STEP_SUMMARY
+          echo "**Worker Name:** mcp-dadosbr-aredes-$TARGET_ENV" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** \`$DEPLOY_SHA\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Status:** $DEPLOY_STATUS" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          if [ "${{ job.status }}" == "success" ]; then
+          if [ "$DEPLOY_STATUS" = "success" ]; then
             echo "✅ **Deployment successful!**" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "**Endpoints:**" >> $GITHUB_STEP_SUMMARY
@@ -203,15 +208,21 @@ jobs:
     steps:
       - name: Notify success
         if: needs.deploy.result == 'success'
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment || 'staging' }}
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
           echo "🎉 Cloudflare Workers deployment successful!"
-          echo "Environment: ${{ github.event.inputs.environment || 'staging' }}"
-          echo "Commit: ${{ github.sha }}"
+          echo "Environment: $TARGET_ENV"
+          echo "Commit: $DEPLOY_SHA"
 
       - name: Notify failure
         if: needs.deploy.result == 'failure'
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment || 'staging' }}
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
           echo "❌ Cloudflare Workers deployment failed!"
-          echo "Environment: ${{ github.event.inputs.environment || 'staging' }}"
-          echo "Commit: ${{ github.sha }}"
+          echo "Environment: $TARGET_ENV"
+          echo "Commit: $DEPLOY_SHA"
           exit 1

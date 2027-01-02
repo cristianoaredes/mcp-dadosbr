@@ -34,6 +34,7 @@ export const configSchema = z
       .describe("Extra headers for API requests (optional)")
       .optional(),
   })
+  .strict()
   .describe("Optional configuration - uses default Brazilian public APIs if not specified");
 
 interface CreateServerOptions {

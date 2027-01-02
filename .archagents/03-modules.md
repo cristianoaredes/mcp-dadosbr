@@ -1,6 +1,6 @@
 # Mapa de módulos
 
-Base revisada: `133dbd5` (`0.7.0`, branch `feature/SPC-0001-v0.7.0-transversal-sources` / `SPC-0001`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5 — adicionados `lib/config/shared.ts` e `lib/shared/bounded-read.ts`).
 
 - `lib/core`: servidor MCP (`mcp-server.ts`), registro (`registry.ts`), orquestração e métricas (`tools.ts`), serviço acíclico de lookup/deduplicação (`lookup.ts`), cliente HTTP com retry/circuit breaker e proteção SSRF (`http-client.ts`), cache (`cache.ts`), schemas compartilhados (`tool-schemas.ts`), busca (`search.ts`, `search-providers.ts`, `dork-templates.ts`), inteligência CNPJ (`intelligence.ts`), pensamento sequencial (`sequential-thinking.ts`) e validação Zod (`validation.ts`). Decisões estruturais registradas em `.archagents/09-decisions/ADR-0001-*.md` e `ADR-0002-*.md`.
 - `lib/tools`: módulos de domínio registrados via barrel `index.ts` (`core`, `government`, `legal`, `company`, `financial`, `health`, `osint`, `tcu`, `fiscal-banking`, `olinda`, `ibge-indicadores`). Não são importados por `lib/core/` (fluxo acíclico `tools -> core`).

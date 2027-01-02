@@ -284,15 +284,9 @@ describe('MemoryCache', () => {
     it('should handle cache with size 0', () => {
       const tinyCache = new MemoryCache(0, 100);
 
-      // Cache with size 0: first item is stored
+      // maxSize <= 0 disables in-memory caching cleanly
       tinyCache.set('key1', 'value1');
-      expect(tinyCache.get('key1')).toBe('value1');
-
-      // Adding second item triggers eviction of first (cache.size >= maxSize)
-      tinyCache.set('key2', 'value2');
-
-      expect(tinyCache.get('key1')).toBeNull(); // Evicted
-      expect(tinyCache.get('key2')).toBe('value2'); // Current item
+      expect(tinyCache.get('key1')).toBeNull();
 
       tinyCache.clear();
     });

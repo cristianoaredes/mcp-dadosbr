@@ -12,6 +12,11 @@ import {
     DomainWhoisSchema,
 } from "../core/tool-schemas.js";
 import { executeSearch } from "../core/search.js";
+import {
+    sanitizeExternalPayload,
+    UNTRUSTED_EXTERNAL_DATA_NOTICE,
+} from "../shared/agentic-guard.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 
 // ─── CPF Validate ───────────────────────────────────────────────────────────
 
@@ -86,20 +91,30 @@ async function executeWhois(args: WhoisArgs, cache?: Cache): Promise<LookupResul
     try {
         const result = await httpJson(rdapUrl);
         if (result.ok) {
-            const payload = { domain: cleanDomain, rdap: result.data, source: "RDAP — Registro.br" };
+            const payload = {
+                domain: cleanDomain,
+                rdap: sanitizeExternalPayload(result.data),
+                source: "RDAP — Registro.br",
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+            };
             if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
         const ianaUrl = `https://rdap.org/domain/${encodeURIComponent(cleanDomain)}`;
         const ianaResult = await httpJson(ianaUrl);
         if (ianaResult.ok) {
-            const payload = { domain: cleanDomain, rdap: ianaResult.data, source: "RDAP — IANA Bootstrap" };
+            const payload = {
+                domain: cleanDomain,
+                rdap: sanitizeExternalPayload(ianaResult.data),
+                source: "RDAP — IANA Bootstrap",
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+            };
             if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
         return { ok: false, error: `Domain not found in RDAP: ${cleanDomain}` };
     } catch (err) {
-        return { ok: false, error: `WHOIS/RDAP error: ${err instanceof Error ? err.message : String(err)}` };
+        return { ok: false, error: `WHOIS/RDAP error: ${maskSensitiveText(err instanceof Error ? err.message : String(err), 200)}` };
     }
 }
 
@@ -184,46 +199,41 @@ async function executeDeepProfile(
     const cleanCnpj = cnpj.replace(/\D/g, "");
     const results: Record<string, unknown> = {};
     const errors: string[] = [];
-    const tasks: Promise<void>[] = [];
+    const entries: Array<{ key: string; promise: Promise<LookupResult> }> = [];
 
     // Reuse shared lookup() so CNPJ fetch participates in cache + in-flight deduplication
-    tasks.push(
-        lookup("cnpj", cleanCnpj, apiConfig, cache)
-            .then(r => { results.cnpj_data = r.ok ? r.data : null; if (!r.ok) errors.push(`cnpj: ${r.error}`); })
-    );
+    entries.push({ key: "cnpj_data", promise: lookup("cnpj", cleanCnpj, apiConfig, cache) });
     if (include_government) {
-        tasks.push(executeTransparencia({ cnpj: cleanCnpj, tipo: "contratos" }, cache).then(r => {
-            results.government_contracts = r.ok ? r.data : null;
-            if (!r.ok) errors.push(`government_contracts: ${r.error}`);
-        }));
-        tasks.push(executeTcuCertidoes({ cnpj: cleanCnpj }, cache).then(r => {
-            results.tcu_certidoes = r.ok ? r.data : null;
-            if (!r.ok) errors.push(`tcu_certidoes: ${r.error}`);
-        }));
+        entries.push({ key: "government_contracts", promise: executeTransparencia({ cnpj: cleanCnpj, tipo: "contratos" }, cache) });
+        entries.push({ key: "tcu_certidoes", promise: executeTcuCertidoes({ cnpj: cleanCnpj }, cache) });
     }
     if (include_legal) {
-        tasks.push(executeDatajud({ query: cleanCnpj }, cache).then(r => {
-            results.court_records = r.ok ? r.data : null;
-            if (!r.ok) errors.push(`court_records: ${r.error}`);
-        }));
+        entries.push({ key: "court_records", promise: executeDatajud({ query: cleanCnpj }, cache, context?.requestId) });
     }
     if (domain) {
-        tasks.push(executeWhois({ domain }, cache).then(r => {
-            results.domain_whois = r.ok ? r.data : null;
-            if (!r.ok) errors.push(`domain_whois: ${r.error}`);
-        }));
+        entries.push({ key: "domain_whois", promise: executeWhois({ domain }, cache) });
     }
-    tasks.push(executeListaSuja({ query: cleanCnpj }, cache).then(r => {
-        results.lista_suja = r.ok ? r.data : null;
-        if (!r.ok) errors.push(`lista_suja: ${r.error}`);
-    }));
+    entries.push({ key: "lista_suja", promise: executeListaSuja({ query: cleanCnpj }, cache) });
     if (include_news) {
-        tasks.push(executeSearch(cleanCnpj, 5, cache, context?.requestId).then(r => {
-            results.news_results = r.ok ? r.data : null;
-            if (!r.ok) errors.push(`news_results: ${r.error}`);
-        }));
+        entries.push({ key: "news_results", promise: executeSearch(cleanCnpj, 5, cache, context?.requestId) });
     }
-    await Promise.allSettled(tasks);
+
+    const settled = await Promise.allSettled(entries.map((entry) => entry.promise));
+    settled.forEach((outcome, index) => {
+        const key = entries[index].key;
+        const label = key === "cnpj_data" ? "cnpj" : key;
+        if (outcome.status === "fulfilled") {
+            const res = outcome.value;
+            results[key] = res.ok ? res.data : null;
+            if (!res.ok) {
+                errors.push(`${label}: ${maskSensitiveText(res.error || "request failed", 200)}`);
+            }
+        } else {
+            results[key] = null;
+            const reason = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+            errors.push(`${label}: ${maskSensitiveText(reason, 200)}`);
+        }
+    });
 
     return {
         ok: true, data: {
@@ -231,6 +241,7 @@ async function executeDeepProfile(
             errors_encountered: errors.length > 0 ? errors : undefined,
             sources_queried: Object.keys(results).filter(k => results[k] !== null),
             sources_unavailable: Object.keys(results).filter(k => results[k] === null),
+            untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
         },
     };
 }

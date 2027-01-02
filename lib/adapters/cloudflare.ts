@@ -1,5 +1,6 @@
 import { KVCache } from "../core/cache.js";
-import { resolveApiConfig, resolveCacheTTL, SERVER_VERSION } from "../config/index.js";
+import { parsePositiveInt, resolveCacheTTL, resolveWorkerApiConfig, SERVER_VERSION } from "../config/shared.js";
+import { BodySizeLimitError, readBodyTextBounded } from "../shared/bounded-read.js";
 import { TOOL_DEFINITIONS, executeTool } from "../core/tools.js";
 import { ServerConfig, MCPRequest, MCPResponse } from "../types/index.js";
 import { TIMEOUTS } from "../config/timeouts.js";
@@ -43,6 +44,10 @@ export interface Env {
   MCP_TRUST_X_FORWARDED_FOR?: string;
   MCP_MAX_TOOL_OUTPUT_CHARS?: string;
   MCP_KV?: KVNamespace;
+  LOG_LEVEL?: string;
+  MCP_API_TIMEOUT?: string;
+  MCP_SEARCH_TIMEOUT?: string;
+  MCP_INTELLIGENCE_TIMEOUT?: string;
   TAVILY_API_KEY?: string; // Tavily search API key (secret)
   PERPLEXITY_API_KEY?: string; // Perplexity search API key (secret)
   TRANSPARENCIA_API_KEY?: string; // Portal da Transparência API key (secret)
@@ -55,27 +60,60 @@ const WORKER_ENV_KEYS = [
   "TRANSPARENCIA_API_KEY",
   "DATAJUD_API_KEY",
   "MCP_DISABLE_PARTNER_DORKS",
+  "LOG_LEVEL",
+  "MCP_API_TIMEOUT",
+  "MCP_SEARCH_TIMEOUT",
+  "MCP_INTELLIGENCE_TIMEOUT",
 ] as const;
 
+interface EnvKeyOverlay {
+  baseline: string | undefined;
+  entries: Array<{ token: symbol; value: string }>;
+}
+
+const activeEnvOverlays = new Map<string, EnvKeyOverlay>();
+
 /**
- * Propagate allowlisted Worker secret bindings into process.env for tool execution.
+ * Propagate allowlisted Worker secret/tuning bindings into process.env for tool execution.
+ * Uses a per-key token stack so overlapping async requests in the same isolate do not
+ * clobber each other's active values or leave secrets pinned after completion.
  */
 export function syncWorkerEnv(env?: Env): () => void {
   if (!env || typeof process === "undefined" || !process.env) return () => {};
-  const previous = new Map<string, string | undefined>();
+  const token = Symbol("worker-env");
+  const touchedKeys: string[] = [];
+
   for (const key of WORKER_ENV_KEYS) {
     const value = env[key];
     if (typeof value === "string" && value.length > 0) {
-      previous.set(key, process.env[key]);
+      let overlay = activeEnvOverlays.get(key);
+      if (!overlay) {
+        overlay = { baseline: process.env[key], entries: [] };
+        activeEnvOverlays.set(key, overlay);
+      }
+      overlay.entries.push({ token, value });
       process.env[key] = value;
+      touchedKeys.push(key);
     }
   }
+
+  let released = false;
   return () => {
-    for (const [key, prev] of previous.entries()) {
-      if (prev === undefined) {
-        delete process.env[key];
+    if (released) return;
+    released = true;
+    for (const key of touchedKeys) {
+      const overlay = activeEnvOverlays.get(key);
+      if (!overlay) continue;
+      overlay.entries = overlay.entries.filter((entry) => entry.token !== token);
+      if (overlay.entries.length === 0) {
+        if (overlay.baseline === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = overlay.baseline;
+        }
+        activeEnvOverlays.delete(key);
       } else {
-        process.env[key] = prev;
+        process.env[key] = overlay.entries[overlay.entries.length - 1].value;
       }
     }
   };
@@ -183,6 +221,19 @@ function withCorsHeaders(
   });
 }
 
+const HEALTH_KV_CACHE_TTL_MS = 20_000;
+let healthKvProbeCache: {
+  kvRef: KVNamespace;
+  expiresAt: number;
+  check:
+    | { status: "ok"; latencyMs: number }
+    | { status: "degraded"; latencyMs: number; error: string };
+} | null = null;
+
+export function resetHealthProbeCache(): void {
+  healthKvProbeCache = null;
+}
+
 async function handleHealthCheck(
   request?: Request,
   env?: Env,
@@ -199,49 +250,67 @@ async function handleHealthCheck(
   };
 
   if (kv) {
-    const kvTimeoutMs =
-      options?.kvTimeoutMs !== undefined &&
-      Number.isFinite(options.kvTimeoutMs) &&
-      options.kvTimeoutMs > 0
-        ? options.kvTimeoutMs
-        : DEFAULT_HEALTH_KV_TIMEOUT_MS;
-    const probeStart = Date.now();
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timeoutId = setTimeout(() => {
-          reject(new Error(`KV health probe timed out after ${kvTimeoutMs}ms`));
-        }, kvTimeoutMs);
-        (timeoutId as { unref?: () => void }).unref?.();
-      });
-      await Promise.race([kv.get("__health_check__"), timeoutPromise]);
-      kvCheck = {
-        status: "ok",
-        latencyMs: Date.now() - probeStart,
-      };
-    } catch (error) {
-      const latencyMs = Date.now() - probeStart;
-      overallStatus = "degraded";
-      httpStatus = 503;
-      kvCheck = {
-        status: "degraded",
-        latencyMs,
-        error: "kv_unavailable",
-      };
-      cloudflareLogger.warn(
-        "health.kv_degraded",
-        {
-          latencyMs,
-          reason: maskSensitiveText(
-            error instanceof Error ? error.message : String(error)
-          ),
-        },
-        options?.requestContext?.requestId
-      );
-    } finally {
-      if (timeoutId !== undefined) {
-        clearTimeout(timeoutId);
+    const now = Date.now();
+    if (
+      healthKvProbeCache &&
+      healthKvProbeCache.kvRef === kv &&
+      now < healthKvProbeCache.expiresAt
+    ) {
+      kvCheck = healthKvProbeCache.check;
+      if (kvCheck.status === "degraded") {
+        overallStatus = "degraded";
+        httpStatus = 503;
       }
+    } else {
+      const kvTimeoutMs =
+        options?.kvTimeoutMs !== undefined &&
+        Number.isFinite(options.kvTimeoutMs) &&
+        options.kvTimeoutMs > 0
+          ? options.kvTimeoutMs
+          : DEFAULT_HEALTH_KV_TIMEOUT_MS;
+      const probeStart = Date.now();
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new Error(`KV health probe timed out after ${kvTimeoutMs}ms`));
+          }, kvTimeoutMs);
+          (timeoutId as { unref?: () => void }).unref?.();
+        });
+        await Promise.race([kv.get("__health_check__"), timeoutPromise]);
+        kvCheck = {
+          status: "ok",
+          latencyMs: Date.now() - probeStart,
+        };
+      } catch (error) {
+        const latencyMs = Date.now() - probeStart;
+        overallStatus = "degraded";
+        httpStatus = 503;
+        kvCheck = {
+          status: "degraded",
+          latencyMs,
+          error: "kv_unavailable",
+        };
+        cloudflareLogger.warn(
+          "health.kv_degraded",
+          {
+            latencyMs,
+            reason: maskSensitiveText(
+              error instanceof Error ? error.message : String(error)
+            ),
+          },
+          options?.requestContext?.requestId
+        );
+      } finally {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
+      }
+      healthKvProbeCache = {
+        kvRef: kv,
+        expiresAt: now + HEALTH_KV_CACHE_TTL_MS,
+        check: kvCheck,
+      };
     }
   }
 
@@ -253,6 +322,10 @@ async function handleHealthCheck(
     runtime: "cloudflare-workers",
     checks: {
       kv: kvCheck,
+      bindings: {
+        cache: Boolean(env?.MCP_CACHE),
+        rateLimit: Boolean(env?.MCP_KV),
+      },
     },
   };
   const headers = request
@@ -278,17 +351,50 @@ export async function handleMCPRequest(
 
   const serverConfig: ServerConfig = {
     transport: env.MCP_TRANSPORT || "http",
-    httpPort: parseInt(env.MCP_HTTP_PORT || "8787"),
-    cacheSize: parseInt(env.MCP_CACHE_SIZE || String(CACHE.DEFAULT_SIZE)),
+    httpPort: parsePositiveInt(env.MCP_HTTP_PORT, 8787, 65535),
+    cacheSize: parsePositiveInt(env.MCP_CACHE_SIZE, CACHE.DEFAULT_SIZE),
     cacheTTL: resolveCacheTTL(env.MCP_CACHE_TTL),
     apiTimeout: TIMEOUTS.HTTP_REQUEST_MS,
   };
 
-  const apiConfig = resolveApiConfig();
+  const apiConfig = resolveWorkerApiConfig();
   const cache = env.MCP_CACHE ? new KVCache(env.MCP_CACHE, serverConfig.cacheTTL as number) : undefined;
 
   try {
+    if (!request || typeof request !== "object" || Array.isArray(request)) {
+      return {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32600,
+          message: "Invalid Request",
+          data: "JSON-RPC payload must be an object",
+        },
+      };
+    }
+
     switch (request.method) {
+      case "initialize":
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: "2024-11-05",
+            capabilities: { tools: {} },
+            serverInfo: {
+              name: "mcp-dadosbr",
+              version: SERVER_VERSION,
+            },
+          },
+        };
+
+      case "ping":
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {},
+        };
+
       case "tools/list":
         return {
           jsonrpc: "2.0",
@@ -342,25 +448,42 @@ export async function handleMCPRequest(
               },
             };
           } else {
+            const isValidationErr = /^Invalid parameters\b/i.test(result.error ?? "");
             return {
               jsonrpc: "2.0",
               id: request.id,
               error: {
-                code: -32603,
-                message: "Tool execution failed",
-                data: result.error,
+                code: isValidationErr ? -32602 : -32603,
+                message: isValidationErr ? "Invalid parameters" : "Tool execution failed",
+                data: maskSensitiveText(result.error ?? "Tool execution failed", 500),
               },
             };
           }
         } catch (error: unknown) {
-          const err = error as Error;
+          const rawMsg = error instanceof Error ? error.message : String(error);
+          cloudflareLogger.error(
+            "mcp.tool_call_exception",
+            { tool: name, error: maskSensitiveText(rawMsg) },
+            activeContext.requestId
+          );
+          if (/^Unknown tool:/i.test(rawMsg)) {
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              error: {
+                code: -32602,
+                message: "Unknown tool",
+                data: maskSensitiveText(`Unknown tool: ${name}`, 200),
+              },
+            };
+          }
           return {
             jsonrpc: "2.0",
             id: request.id,
             error: {
-              code: -32602,
-              message: "Invalid parameters",
-              data: err.message,
+              code: -32603,
+              message: "Internal error",
+              data: "Tool execution error",
             },
           };
         }
@@ -373,18 +496,23 @@ export async function handleMCPRequest(
           error: {
             code: -32601,
             message: "Method not found",
-            data: `Unknown method: ${request.method}`,
+            data: `Unknown method: ${maskSensitiveText(String(request.method), 100)}`,
           },
         };
     }
   } catch (error) {
+    cloudflareLogger.error(
+      "mcp.request_exception",
+      { error: maskSensitiveText(error instanceof Error ? error.message : String(error)) },
+      activeContext.requestId
+    );
     return {
       jsonrpc: "2.0",
-      id: request.id,
+      id: request && typeof request === "object" ? request.id : null,
       error: {
         code: -32603,
         message: "Internal error",
-        data: error instanceof Error ? error.message : "Unknown error",
+        data: "Internal server error",
       },
     };
   } finally {
@@ -401,10 +529,11 @@ export async function handleMCPEndpoint(
   const activeContext = requestContext ?? new RequestContext();
 
   try {
-    const contentLengthHeader = request.headers?.get("content-length");
-    if (contentLengthHeader) {
-      const contentLength = Number.parseInt(contentLengthHeader, 10);
-      if (Number.isFinite(contentLength) && contentLength > MAX_WORKER_BODY_BYTES) {
+    let body: string;
+    try {
+      body = await readBodyTextBounded(request, MAX_WORKER_BODY_BYTES, "Request body");
+    } catch (error) {
+      if (error instanceof BodySizeLimitError) {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -424,33 +553,13 @@ export async function handleMCPEndpoint(
           }
         );
       }
+      throw error;
     }
-    const body = await request.text();
-    if (new TextEncoder().encode(body).byteLength > MAX_WORKER_BODY_BYTES) {
-      return new Response(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: null,
-          error: {
-            code: -32600,
-            message: "Payload Too Large",
-            data: "Request body exceeds 1MB limit",
-          },
-        }),
-        {
-          status: 413,
-          headers: {
-            "Content-Type": "application/json",
-            ...corsHeaders,
-          },
-        }
-      );
-    }
-    let mcpRequest: MCPRequest;
 
+    let parsed: unknown;
     try {
-      mcpRequest = JSON.parse(body) as MCPRequest;
-    } catch (error) {
+      parsed = JSON.parse(body);
+    } catch {
       return new Response(
         JSON.stringify({
           jsonrpc: "2.0",
@@ -471,7 +580,28 @@ export async function handleMCPEndpoint(
       );
     }
 
-    const response = await handleMCPRequest(mcpRequest, env, activeContext);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32600,
+            message: "Invalid Request",
+            data: "JSON-RPC payload must be an object",
+          },
+        }),
+        {
+          status: 400,
+          headers: {
+            "Content-Type": "application/json",
+            ...corsHeaders,
+          },
+        }
+      );
+    }
+
+    const response = await handleMCPRequest(parsed as MCPRequest, env, activeContext);
 
     return new Response(JSON.stringify(response), {
       status: 200,
@@ -494,7 +624,7 @@ export async function handleMCPEndpoint(
         error: {
           code: -32603,
           message: "Internal error",
-          data: error instanceof Error ? error.message : "Unknown error",
+          data: "Internal server error",
         },
       }),
       {

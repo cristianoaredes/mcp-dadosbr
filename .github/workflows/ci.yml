@@ -235,12 +235,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24.x"
           cache: "npm"
+          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
         run: npm ci
@@ -248,18 +251,19 @@ jobs:
       - name: Build project
         run: npm run build
 
-      - name: Configure NPM authentication
+      - name: Verify NPM token is configured
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "$NPM_TOKEN" ]; then
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
             echo "::error::NPM_TOKEN is required when publish_dev is enabled"
             exit 1
           fi
-          echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > ~/.npmrc
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Check if version already published
         id: check_version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           PACKAGE_NAME="@aredes.me/mcp-dadosbr"
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
@@ -276,6 +280,8 @@ jobs:
 
       - name: Publish development version to NPM
         if: steps.check_version.outputs.published == 'false'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
 

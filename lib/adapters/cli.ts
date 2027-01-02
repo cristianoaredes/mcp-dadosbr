@@ -9,6 +9,8 @@ import {
   SERVER_NAME,
   SERVER_VERSION
 } from "../config/index.js";
+import { createLogger } from "../infrastructure/logger.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 import {
   createCliHttpApp,
   createGracefulShutdown,
@@ -19,11 +21,16 @@ import {
   parseCommaSeparatedList,
 } from "./cli-http.js";
 
+const cliLogger = createLogger("cli");
+
 // Debug logging only in development
 const DEBUG = process.env.NODE_ENV !== "production";
 function debug(...args: unknown[]) {
   if (DEBUG) {
-    console.error("[DEBUG]", ...args);
+    const message = args
+      .map((item) => (typeof item === "string" ? item : item instanceof Error ? item.message : String(item)))
+      .join(" ");
+    cliLogger.debug("cli.debug", { detail: maskSensitiveText(message, 500) });
   }
 }
 
@@ -96,15 +103,14 @@ For more information, visit: https://github.com/cristianoaredes/mcp-dadosbr`);
   const serverConfig = loadServerConfiguration();
   const apiConfig = resolveApiConfig();
 
-  // Log configuration at startup
-  console.error(`${SERVER_NAME} v${SERVER_VERSION} configuration:`);
-  console.error(`  CNPJ API: ${apiConfig.cnpjBaseUrl}`);
-  console.error(`  CEP API: ${apiConfig.cepBaseUrl}`);
-  if (apiConfig.authHeaders) {
-    console.error(
-      `  Auth headers: ${Object.keys(apiConfig.authHeaders).join(", ")}`
-    );
-  }
+  // Log configuration at startup (structured JSON on stderr)
+  cliLogger.info("cli.startup_config", {
+    server: SERVER_NAME,
+    version: SERVER_VERSION,
+    cnpjApi: apiConfig.cnpjBaseUrl,
+    cepApi: apiConfig.cepBaseUrl,
+    authHeaderNames: apiConfig.authHeaders ? Object.keys(apiConfig.authHeaders) : [],
+  });
 
   // Create cache
   const cache = new MemoryCache(serverConfig.cacheSize, serverConfig.cacheTTL);
@@ -120,16 +126,14 @@ For more information, visit: https://github.com/cristianoaredes/mcp-dadosbr`);
     const host = serverConfig.httpHost || DEFAULT_CLI_HTTP_HOST;
     const apiKey = process.env.MCP_API_KEY?.trim() || undefined;
     if (!isLoopbackHost(host) && !apiKey) {
-      console.error(
-        `[Security] Refusing to bind HTTP/SSE transport on non-loopback host "${host}" without MCP_API_KEY configured.`
-      );
+      cliLogger.error("cli.refused_unauthenticated_bind", { host });
       process.exit(1);
     }
     if (host === "0.0.0.0" || host === "::") {
-      console.error(
-        `[Security] WARNING: HTTP+SSE transport bound to wildcard interface (${host}). ` +
-        "Prefer 127.0.0.1 and configure MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS when exposing externally."
-      );
+      cliLogger.warn("cli.wildcard_bind_warning", {
+        host,
+        recommendation: "Prefer 127.0.0.1 and configure MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS when exposing externally.",
+      });
     }
 
     const parsedMaxSessions = Number.parseInt(process.env.MCP_MAX_SSE_SESSIONS || "", 10);
@@ -152,23 +156,29 @@ For more information, visit: https://github.com/cristianoaredes/mcp-dadosbr`);
 
     const port = serverConfig.httpPort;
     runtimeState.httpServer = httpContext.app.listen(port, host, () => {
-      console.error(
-        `${SERVER_NAME} v${SERVER_VERSION} started on HTTP+SSE transport (port ${port}) [${host}]`
-      );
-      console.error(
-        `  HTTP+SSE auth: ${apiKey ? "enabled (MCP_API_KEY)" : "disabled (loopback-only)"}`
-      );
+      cliLogger.info("cli.started", {
+        server: SERVER_NAME,
+        version: SERVER_VERSION,
+        transport: "http+sse",
+        host,
+        port,
+        authEnabled: Boolean(apiKey),
+      });
     });
   } else {
     const transport = new StdioServerTransport();
     await mcpServer.connect(transport);
-    console.error(
-      `${SERVER_NAME} v${SERVER_VERSION} started on stdio transport`
-    );
+    cliLogger.info("cli.started", {
+      server: SERVER_NAME,
+      version: SERVER_VERSION,
+      transport: "stdio",
+    });
   }
 }
 
 main().catch((error) => {
-  console.error("Server failed to start:", error);
+  cliLogger.error("cli.startup_failed", {
+    error: maskSensitiveText(error instanceof Error ? error.message : String(error), 500),
+  });
   process.exit(1);
 });

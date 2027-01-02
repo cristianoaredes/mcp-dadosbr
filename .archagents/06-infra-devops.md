@@ -1,6 +1,6 @@
 # CI, ambientes e publicação
 
-Base revisada: `79aa712` (`v0.5.0`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5 — `publish-dev` com `persist-credentials: false` e `registry-url` + `NODE_AUTH_TOKEN`, `cloudflare-deploy.yml` com `environment:` e inputs via `env:`, `overrides` `cross-spawn`/`hono` e `msw` removido).
 
 O snapshot inicial continha workflows de CI, release por tag e Cloudflare com runners hospedados no GitHub. A partir da versão `0.5.0`, o CI, o deploy do Worker e a publicação npm usam runners próprios na VPS conforme detalhado abaixo. O resultado efetivo de execuções em Actions, publicação no registro npm e estado de runners ativos permanece **a confirmar** em runtime.
 

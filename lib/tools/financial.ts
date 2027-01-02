@@ -5,6 +5,7 @@
 import { registerTool } from "../core/registry.js";
 import { httpJson } from "../core/http-client.js";
 import { BacenSchema, FipeSchema } from "../core/tool-schemas.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 import { Cache, LookupResult } from "../types/index.js";
 import { BACEN_PERIODS, BACEN_SERIES, bacenWindow, isBacenIndicator, isBacenPeriod } from "../shared/bacen.js";
 import type { BacenIndicator, BacenPeriod } from "../shared/bacen.js";
@@ -53,9 +54,9 @@ async function executeBacen(args: BacenArgs, cache?: Cache): Promise<LookupResul
                 source,
             };
         }
-        return { ok: false, error: `Banco Central API error: ${result.error}` };
+        return { ok: false, error: `Banco Central API error: ${maskSensitiveText(result.error || "request failed", 200)}` };
     } catch (err) {
-        return { ok: false, error: `Banco Central error: ${err instanceof Error ? err.message : String(err)}` };
+        return { ok: false, error: `Banco Central error: ${maskSensitiveText(err instanceof Error ? err.message : String(err), 200)}` };
     }
 }
 
@@ -107,8 +108,8 @@ async function executeFipe(args: FipeArgs, cache?: Cache): Promise<LookupResult>
                 if (cache) await cache.set(cacheKey, payload);
                 return { ok: true, data: payload };
             }
-            return { ok: false, error: result.error || "FIPE lookup failed" };
-        } catch (err) { return { ok: false, error: `FIPE error: ${err instanceof Error ? err.message : String(err)}` }; }
+            return { ok: false, error: maskSensitiveText(result.error || "FIPE lookup failed", 200) };
+        } catch (err) { return { ok: false, error: `FIPE error: ${maskSensitiveText(err instanceof Error ? err.message : String(err), 200)}` }; }
     }
     if (tipo !== undefined) {
         if (typeof tipo !== "string" || !ALLOWED_FIPE_TYPES.has(tipo)) {
@@ -126,8 +127,8 @@ async function executeFipe(args: FipeArgs, cache?: Cache): Promise<LookupResult>
                 if (cache) await cache.set(cacheKey, payload);
                 return { ok: true, data: payload };
             }
-            return { ok: false, error: result.error || "FIPE brands lookup failed" };
-        } catch (err) { return { ok: false, error: `FIPE error: ${err instanceof Error ? err.message : String(err)}` }; }
+            return { ok: false, error: maskSensitiveText(result.error || "FIPE brands lookup failed", 200) };
+        } catch (err) { return { ok: false, error: `FIPE error: ${maskSensitiveText(err instanceof Error ? err.message : String(err), 200)}` }; }
     }
     return { ok: false, error: "Provide either codigo_fipe or tipo (carros/motos/caminhoes)." };
 }

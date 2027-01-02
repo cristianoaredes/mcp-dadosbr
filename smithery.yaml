@@ -1,6 +1,6 @@
 runtime: "typescript"
 name: "mcp-dadosbr"
-description: "Brazilian public data MCP server - CNPJ companies and CEP postal codes"
+description: "Brazilian public data MCP server — 29 read-only tools & 5 interactive MCP Apps (CNPJ, CEP, IBGE, Banco Central SGS/Olinda, PNCP, Querido Diário, TCU, DataJud, CGU, FIPE, CNES, MTE Lista Suja)"
 author: "Cristiano Aredes"
 version: "0.7.0"
 homepage: "https://github.com/cristianoaredes/mcp-dadosbr"

@@ -618,15 +618,15 @@ describe('Search Functionality', () => {
         delete process.env.TAVILY_API_KEY;
         process.env.PERPLEXITY_API_KEY = 'test-perp-key';
 
-        const mockFetchResponse = {
-          ok: true,
-          json: vi.fn().mockResolvedValue({
+        const mockFetchResponse = new Response(
+          JSON.stringify({
             choices: [{
               message: { content: 'Perplexity snippet' }
             }],
             citations: ['https://example.com']
-          })
-        };
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
         (global.fetch as any).mockResolvedValue(mockFetchResponse);
 
         const result = await searchWithFallback('fallback query', 5);

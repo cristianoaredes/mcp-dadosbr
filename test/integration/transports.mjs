@@ -127,7 +127,19 @@ async function listHttpTools() {
 
   try {
     for await (const line of lines) {
-      if (line.includes(`started on HTTP+SSE transport (port ${port})`)) {
+      let started = line.includes(`started on HTTP+SSE transport (port ${port})`);
+      if (!started && line.startsWith("{")) {
+        try {
+          const event = JSON.parse(line);
+          started =
+            event?.message === "cli.started" &&
+            event?.context?.transport === "http+sse" &&
+            event?.context?.port === port;
+        } catch {
+          started = false;
+        }
+      }
+      if (started) {
         await listTools(
           new SSEClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)),
           "HTTP/SSE",

@@ -208,7 +208,7 @@ describe("FND-0007 / TCK-0019: Fetch timeouts, procurados fail-closed & intellig
       expect((hangFetch.mock.calls[0]?.[1] as RequestInit | undefined)?.signal).toBeInstanceOf(AbortSignal);
       await vi.advanceTimersByTimeAsync(3000);
       const timeoutRes = await pending;
-      expect(timeoutRes).toEqual({ ok: false, error: "Datajud error: request timeout after 3 seconds" });
+      expect(timeoutRes).toEqual({ ok: false, error: "Datajud API error: request timeout after 3 seconds" });
       expect(vi.getTimerCount()).toBe(0);
 
       vi.stubGlobal("fetch", vi.fn(async () => Response.json({ hits: [] })));
@@ -216,7 +216,7 @@ describe("FND-0007 / TCK-0019: Fetch timeouts, procurados fail-closed & intellig
       expect(vi.getTimerCount()).toBe(0);
 
       vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
-      expect(await executeDatajud({ query: "abc" })).toEqual({ ok: false, error: "Datajud API error: HTTP 500" });
+      expect(await executeDatajud({ query: "abc" })).toEqual({ ok: false, error: "Datajud API error: service temporarily unavailable" });
       expect(vi.getTimerCount()).toBe(0);
     });
 
