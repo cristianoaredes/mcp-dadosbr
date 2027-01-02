@@ -16,6 +16,7 @@ import {
 import { SEARCH_TOOL, executeSearch } from "../core/search.js";
 import { CNPJ_INTELLIGENCE_TOOL, executeIntelligence } from "../core/intelligence.js";
 import { SequentialThinkingProcessor, SEQUENTIAL_THINKING_TOOL } from "../core/sequential-thinking.js";
+import { sanitizeExternalPayload } from "../shared/agentic-guard.js";
 
 const CNPJ_PII_FIELDS = [
     "qsa",
@@ -97,9 +98,12 @@ registerTool({
                 ? { get: <T = unknown>(key: string) => cache.get<T>(key), set: () => {} }
                 : undefined;
             const result = await lookup("cnpj", parsed.cnpj, apiConfig, readOnlyCache);
-            return result.ok ? { ...result, data: minimizeCnpjPii(result.data) } : result;
+            if (!result.ok) return result;
+            return { ...result, data: minimizeCnpjPii(sanitizeExternalPayload(result.data)) };
         }
-        return await lookup("cnpj", parsed.cnpj, apiConfig, cache);
+        const result = await lookup("cnpj", parsed.cnpj, apiConfig, cache);
+        if (!result.ok) return result;
+        return { ...result, data: sanitizeExternalPayload(result.data) };
     },
 });
 

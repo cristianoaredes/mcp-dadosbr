@@ -13,7 +13,7 @@ import {
   corsHeaders,
   Env
 } from '../adapters/cloudflare.js';
-import { SERVER_VERSION } from '../config/index.js';
+import { SERVER_VERSION } from '../config/shared.js';
 import { TOOL_DEFINITIONS } from '../core/tools.js';
 import {
   extractRequestId,
@@ -197,40 +197,44 @@ export default {
     env: Env,
     ctx: ExecutionContext
   ): Promise<Response> {
-    syncWorkerEnv(env);
+    const restoreEnv = syncWorkerEnv(env);
     const requestContext = new RequestContext(extractRequestId(request.headers));
 
-    const url = new URL(request.url);
-    const isPublic = isPublicPath(url.pathname);
+    try {
+      const url = new URL(request.url);
+      const isPublic = isPublicPath(url.pathname);
 
-    // Handle CORS preflight
-    const corsResponse = handleCORS(request, env, { isPublic });
-    if (corsResponse) {
-      return withRequestId(corsResponse, requestContext.requestId);
-    }
+      // Handle CORS preflight
+      const corsResponse = handleCORS(request, env, { isPublic });
+      if (corsResponse) {
+        return withRequestId(corsResponse, requestContext.requestId);
+      }
 
-    // Apply rate limiting
-    const rateLimitResult = await checkRateLimit(request, env, requestContext);
-    if (!rateLimitResult.allowed) {
+      // Apply rate limiting
+      const rateLimitResult = await checkRateLimit(request, env, requestContext);
+      if (!rateLimitResult.allowed) {
+        return withRequestId(
+          withCorsHeaders(rateLimitResult.error!, request, env, { isPublic }),
+          requestContext.requestId
+        );
+      }
+
+      // Apply authentication
+      const authResult = await authenticateRequest(request, env, requestContext);
+      if (!authResult.authenticated) {
+        return withRequestId(
+          withCorsHeaders(authResult.error!, request, env, { isPublic }),
+          requestContext.requestId
+        );
+      }
+
+      const response = await routeRequest(request, env, url, ctx, requestContext);
       return withRequestId(
-        withCorsHeaders(rateLimitResult.error!, request, env, { isPublic }),
+        withCorsHeaders(response, request, env, { isPublic }),
         requestContext.requestId
       );
+    } finally {
+      restoreEnv();
     }
-
-    // Apply authentication
-    const authResult = await authenticateRequest(request, env, requestContext);
-    if (!authResult.authenticated) {
-      return withRequestId(
-        withCorsHeaders(authResult.error!, request, env, { isPublic }),
-        requestContext.requestId
-      );
-    }
-
-    const response = await routeRequest(request, env, url, ctx, requestContext);
-    return withRequestId(
-      withCorsHeaders(response, request, env, { isPublic }),
-      requestContext.requestId
-    );
   },
 } satisfies WorkerExportedHandler<Env>;

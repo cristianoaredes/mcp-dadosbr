@@ -197,8 +197,7 @@ export function categorizeError(error: Error | unknown): MCPError {
   // Unknown error type
   return new MCPError(
     ErrorCode.INTERNAL_ERROR,
-    "An unexpected error occurred",
-    { originalError: String(error) }
+    "An unexpected error occurred"
   );
 }
 

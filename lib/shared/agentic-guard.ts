@@ -149,3 +149,78 @@ export function serializeBoundedToolOutput(data: unknown, maxChars?: number): st
   }
   return JSON.stringify(minimalEnvelope);
 }
+
+/**
+ * Validate and sanitize an external URL returned by search/OSINT/API providers.
+ * Allows only http:/https: URLs without embedded credentials or CRLF/tab chars; returns "" otherwise.
+ */
+export function sanitizeExternalUrl(raw: unknown, maxChars: number = 2048): string {
+  if (typeof raw !== "string") return "";
+  if (/[\r\n\t]/.test(raw)) return "";
+  const cleaned = raw.replace(CONTROL_CHARS_REGEX, "").trim();
+  if (!cleaned || cleaned.length > maxChars) return "";
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return "";
+    }
+    if (parsed.username || parsed.password) {
+      return "";
+    }
+    return cleaned;
+  } catch {
+    return "";
+  }
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
+ * Recursively sanitize string fields inside untrusted external JSON payloads
+ * while preserving primitive types, dropping prototype-pollution keys, and bounding depth.
+ */
+export function sanitizeExternalPayload<T = unknown>(
+  value: T,
+  maxStringChars: number = 20_000,
+  maxDepth: number = 12
+): T {
+  const seen = new WeakSet<object>();
+
+  const walk = (node: unknown, depth: number): unknown => {
+    if (typeof node === "string") {
+      return sanitizeUntrustedText(node, maxStringChars);
+    }
+    if (node === null || typeof node !== "object") {
+      return node;
+    }
+    if (depth <= 0) {
+      return "[truncated-depth]";
+    }
+    if (seen.has(node)) {
+      return "[circular]";
+    }
+    seen.add(node);
+    if (Array.isArray(node)) {
+      return node.map((item) => walk(item, depth - 1));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+      if (UNSAFE_OBJECT_KEYS.has(key)) {
+        continue;
+      }
+      const safeKey = sanitizeUntrustedText(key, 200);
+      if (!safeKey || UNSAFE_OBJECT_KEYS.has(safeKey)) {
+        continue;
+      }
+      Object.defineProperty(out, safeKey, {
+        value: walk(val, depth - 1),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  };
+
+  return walk(value, maxDepth) as T;
+}

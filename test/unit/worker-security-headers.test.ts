@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Env } from "../../lib/adapters/cloudflare.js";
-import * as configModule from "../../lib/config/index.js";
+import * as configSharedModule from "../../lib/config/shared.js";
 import { resetCircuitBreakers } from "../../lib/core/http-client.js";
 import {
   handleIntelligenceEndpoint,
@@ -80,7 +80,7 @@ describe("Worker REST JSON 400 handling, 500 error sanitization & defensive head
     it("sanitizes 500 responses across all 4 REST handlers without exposing raw exception messages", async () => {
       const secretLeak = "secret-backend-boom cnpj=12.345.678/0001-99 owner=admin@example.com";
       const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-      vi.spyOn(configModule, "resolveApiConfig").mockImplementation(() => {
+      vi.spyOn(configSharedModule, "resolveWorkerApiConfig").mockImplementation(() => {
         throw new Error(secretLeak);
       });
 
@@ -145,10 +145,11 @@ describe("Worker REST JSON 400 handling, 500 error sanitization & defensive head
       }
     });
 
-    it("returns sanitized 500 when request.json() rejects with a non-SyntaxError stream error", async () => {
+    it("returns sanitized 500 when request.text() rejects with a non-SyntaxError stream error", async () => {
       const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       const abortRequest = {
-        json: vi.fn().mockRejectedValue(new Error("raw-stream-abort-token")),
+        headers: new Headers(),
+        text: vi.fn().mockRejectedValue(new Error("raw-stream-abort-token")),
       } as unknown as Request;
 
       const res = await handleSearchEndpoint(abortRequest, {});

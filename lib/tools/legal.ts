@@ -5,9 +5,12 @@
 import { registerTool } from "../core/registry.js";
 import { formatTimeoutMessage, httpJson } from "../core/http-client.js";
 import { executeWithConcurrencyLimit } from "../core/intelligence.js";
-import { SERVER_NAME, SERVER_VERSION } from "../config/index.js";
+import { SERVER_NAME, SERVER_VERSION } from "../config/shared.js";
 import { TIMEOUTS } from "../config/timeouts.js";
 import { buildHashedCacheKey } from "../shared/cache-keys.js";
+import { readBodyBytesBounded } from "../shared/bounded-read.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
+import { deduplicate } from "../core/lookup.js";
 import { CACHE } from "../shared/utils/constants.js";
 import {
     DatajudSchema,
@@ -18,6 +21,7 @@ import {
 } from "../core/tool-schemas.js";
 import { createTimeoutController, isAbortOrTimeoutError } from "../shared/utils/timeout.js";
 import {
+    sanitizeExternalPayload,
     sanitizeUntrustedText,
     UNTRUSTED_EXTERNAL_DATA_NOTICE,
 } from "../shared/agentic-guard.js";
@@ -36,6 +40,7 @@ import { Cache, LookupResult } from "../types/index.js";
 
 const MAX_PROCURADOS_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_LISTA_SUJA_CSV_BYTES = 5 * 1024 * 1024;
+const PROCURADOS_SLUG_REGEX = /^[A-Za-z0-9._-]+$/;
 
 function sanitizeDatajudSearchText(raw: string): string {
     // Strip Lucene/ES special operator syntax and leading wildcards to prevent query_string injection
@@ -43,21 +48,6 @@ function sanitizeDatajudSearchText(raw: string): string {
         .replace(/[\\+\-=&|><!(){}[\]^"~*?:\/]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-}
-
-async function readResponseBytesBounded(res: Response, maxBytes: number, label: string): Promise<ArrayBuffer> {
-    const contentLength = res.headers.get("content-length");
-    if (contentLength) {
-        const parsed = Number.parseInt(contentLength, 10);
-        if (Number.isFinite(parsed) && parsed > maxBytes) {
-            throw new Error(`${label} response exceeds maximum size of ${maxBytes} bytes`);
-        }
-    }
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) {
-        throw new Error(`${label} response exceeds maximum size of ${maxBytes} bytes`);
-    }
-    return buf;
 }
 
 const DATAJUD_BASE = "https://api-publica.datajud.cnj.jus.br";
@@ -72,7 +62,7 @@ const TRIBUNAL_MAP: Record<string, string> = {
 
 interface DatajudArgs { query: string; tribunal?: string; tamanho?: number; }
 
-async function executeDatajud(args: DatajudArgs, cache?: Cache): Promise<LookupResult> {
+async function executeDatajud(args: DatajudArgs, cache?: Cache, requestId?: string): Promise<LookupResult> {
     const apiKey = process.env.DATAJUD_API_KEY;
     if (!apiKey) {
         return { ok: false, error: "DATAJUD_API_KEY not configured. Register at datajud.cnj.jus.br to get a free API key." };
@@ -92,7 +82,6 @@ async function executeDatajud(args: DatajudArgs, cache?: Cache): Promise<LookupR
 
     const url = `${DATAJUD_BASE}/${apiName}/_search`;
     const timeoutMs = TIMEOUTS.HTTP_REQUEST_MS;
-    const ctrl = createTimeoutController(timeoutMs);
     const digits = query.replace(/\D/g, "");
     const safeQuery = sanitizeDatajudSearchText(query);
     if (digits.length !== 20 && !safeQuery) {
@@ -101,32 +90,32 @@ async function executeDatajud(args: DatajudArgs, cache?: Cache): Promise<LookupR
     const esQuery = digits.length === 20
         ? { match: { numeroProcesso: digits } }
         : { simple_query_string: { query: safeQuery, default_operator: "and" } };
-    try {
-        const resp = await fetch(url, {
+    const result = await httpJson(
+        url,
+        { "Content-Type": "application/json", "Authorization": `APIKey ${apiKey}` },
+        timeoutMs,
+        {
             method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `APIKey ${apiKey}` },
             body: JSON.stringify({ query: esQuery, size: tamanho }),
-            signal: ctrl.signal,
-        });
-        if (!resp.ok) return { ok: false, error: `Datajud API error: HTTP ${resp.status}` };
-        const data = await resp.json();
-        const payload = {
-            query,
-            tribunal,
-            results: data,
-            source: `Datajud — CNJ (${tribunal.toUpperCase()})`,
-            lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
-        };
-        if (cache) await cache.set(cacheKey, payload);
-        return { ok: true, data: payload };
-    } catch (err) {
-        if (ctrl.didTimeout() || isAbortOrTimeoutError(err)) {
-            return { ok: false, error: `Datajud error: ${formatTimeoutMessage(timeoutMs)}` };
-        }
-        return { ok: false, error: `Datajud error: ${err instanceof Error ? err.message : String(err)}` };
-    } finally {
-        ctrl.cleanup();
+            maxRetries: 0,
+            allowRedirects: false,
+            requestId,
+        },
+    );
+    if (!result.ok) {
+        const errText = maskSensitiveText(result.error || "request failed", 200);
+        return { ok: false, error: `Datajud API error: ${errText}` };
     }
+    const payload = {
+        query,
+        tribunal,
+        results: sanitizeExternalPayload(result.data),
+        source: `Datajud — CNJ (${tribunal.toUpperCase()})`,
+        lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
+        untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+    };
+    if (cache) await cache.set(cacheKey, payload);
+    return { ok: true, data: payload };
 }
 
 registerTool({
@@ -144,14 +133,15 @@ Requires DATAJUD_API_KEY. Supports 17+ tribunals.`,
         required: ["query"],
     },
     zodSchema: DatajudSchema,
-    execute: async (args, _apiConfig, cache) => executeDatajud(args as DatajudArgs, cache),
+    execute: async (args, _apiConfig, cache, context) =>
+        executeDatajud(args as DatajudArgs, cache, context?.requestId),
 });
 
 // ─── OAB / CNA ──────────────────────────────────────────────────────────────
 
 interface OabArgs { nome?: string; inscricao?: string; uf?: string; }
 
-async function executeOab(args: OabArgs, cache?: Cache): Promise<LookupResult> {
+async function executeOab(args: OabArgs, cache?: Cache, requestId?: string): Promise<LookupResult> {
     const { nome, inscricao, uf } = args;
     const params = new URLSearchParams();
     if (nome) params.set("nome", nome);
@@ -159,19 +149,47 @@ async function executeOab(args: OabArgs, cache?: Cache): Promise<LookupResult> {
     if (uf) params.set("uf", uf);
     params.set("pagina", "1"); params.set("tamanhoPagina", "10");
     const cacheKey = buildHashedCacheKey("oab", params.toString());
+    let upstreamError: string | undefined;
     try {
         if (cache) {
             const cached = await cache.get(cacheKey);
             if (cached) return { ok: true, data: cached };
         }
-        const result = await httpJson(`https://cna.oab.org.br/api/advogados?${params.toString()}`, { Accept: "application/json", Referer: "https://cna.oab.org.br/" });
+        const result = await httpJson(
+            `https://cna.oab.org.br/api/advogados?${params.toString()}`,
+            { Accept: "application/json", Referer: "https://cna.oab.org.br/" },
+            undefined,
+            { requestId },
+        );
         if (result.ok) {
-            const payload = { ...args, results: result.data, source: "Cadastro Nacional dos Advogados (CNA) — OAB" };
+            const payload = {
+                ...args,
+                results: sanitizeExternalPayload(result.data),
+                source: "Cadastro Nacional dos Advogados (CNA) — OAB",
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+            };
             if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
-    } catch { /* fall through */ }
-    return { ok: true, data: { ...args, source: "OAB — CNA", search_url: `https://cna.oab.org.br/search?q=${encodeURIComponent(nome || inscricao || "")}`, note: "CNA API requires CAPTCHA. Use the search portal.", manual_steps: ["1. Go to https://cna.oab.org.br/", "2. Enter name or registration number", "3. Select UF if known"] } };
+        upstreamError = maskSensitiveText(result.error || "unavailable", 200);
+    } catch (err) {
+        upstreamError = maskSensitiveText(err instanceof Error ? err.message : String(err), 200);
+    }
+    const isLikelyCaptcha = upstreamError ? /403|captcha/i.test(upstreamError) : false;
+    return {
+        ok: true,
+        data: {
+            ...args,
+            status: "UNAVAILABLE",
+            source: "OAB — CNA",
+            search_url: `https://cna.oab.org.br/search?q=${encodeURIComponent(nome || inscricao || "")}`,
+            ...(upstreamError ? { upstream_error: upstreamError } : {}),
+            note: isLikelyCaptcha
+                ? "CNA API requires CAPTCHA. Use the search portal."
+                : "CNA API is currently unavailable or requires CAPTCHA. Use the search portal.",
+            manual_steps: ["1. Go to https://cna.oab.org.br/", "2. Enter name or registration number", "3. Select UF if known"],
+        },
+    };
 }
 
 registerTool({
@@ -188,54 +206,63 @@ OSINT value: Verify legal representatives, check lawyer standing.`,
         },
     },
     zodSchema: OabSchema,
-    execute: async (args, _apiConfig, cache) => executeOab(args as OabArgs, cache),
+    execute: async (args, _apiConfig, cache, context) =>
+        executeOab(args as OabArgs, cache, context?.requestId),
 });
 
 // ─── BNMP — Arrest Warrants ─────────────────────────────────────────────────
 
 interface BnmpArgs { nome: string; orgaoJulgador?: string; }
 
-async function executeBnmp(args: BnmpArgs, _cache?: Cache): Promise<LookupResult> {
+async function executeBnmp(args: BnmpArgs, _cache?: Cache, requestId?: string): Promise<LookupResult> {
     const { nome, orgaoJulgador } = args;
     // Penal arrest warrant queries by person name bypass cache (LGPD minimization)
 
     const timeoutMs = TIMEOUTS.HTTP_REQUEST_MS;
-    const ctrl = createTimeoutController(timeoutMs);
-    let timedOut = false;
-    try {
-        const body: Record<string, unknown> = { bpiPesquisa: { nomePessoa: nome }, pagination: { page: 0, size: 10 } };
-        if (orgaoJulgador) body.bpiPesquisa = { ...body.bpiPesquisa as Record<string, unknown>, orgaoJulgador };
-        const resp = await fetch(`https://portalbnmp.cnj.jus.br/bnmpportal/api/pesquisa-pecas/filter`, {
+    const body: Record<string, unknown> = { bpiPesquisa: { nomePessoa: nome }, pagination: { page: 0, size: 10 } };
+    if (orgaoJulgador) body.bpiPesquisa = { ...body.bpiPesquisa as Record<string, unknown>, orgaoJulgador };
+    const result = await httpJson(
+        "https://portalbnmp.cnj.jus.br/bnmpportal/api/pesquisa-pecas/filter",
+        { "Content-Type": "application/json", Accept: "application/json" },
+        timeoutMs,
+        {
             method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify(body),
-            signal: ctrl.signal,
-        });
-        if (resp.ok) {
-            const data = await resp.json();
-            const payload = {
+            maxRetries: 0,
+            allowRedirects: false,
+            requestId,
+        },
+    );
+    if (result.ok) {
+        return {
+            ok: true,
+            data: {
                 query: nome,
-                results: data,
+                results: sanitizeExternalPayload(result.data),
                 source: "BNMP — Banco Nacional de Mandados de Prisão (CNJ)",
                 lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
-            };
-            return { ok: true, data: payload };
-        }
-    } catch (err) {
-        timedOut = ctrl.didTimeout() || isAbortOrTimeoutError(err);
-    } finally {
-        ctrl.cleanup();
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+            },
+        };
     }
+
+    const upstreamError = maskSensitiveText(result.error || "unavailable", 200);
+    const timedOut = /timeout|timed out/i.test(upstreamError);
+    const isLikelyCaptcha = /403|captcha/i.test(upstreamError);
     return {
         ok: true,
         data: {
             query: nome,
+            status: "UNAVAILABLE",
             source: "BNMP",
             search_url: "https://portalbnmp.cnj.jus.br/#/pesquisa-peca",
             ...(timedOut ? { timed_out: true } : {}),
+            upstream_error: upstreamError,
             note: timedOut
-                ? "BNMP request timed out or requires CAPTCHA. Use the search portal."
-                : "BNMP requires CAPTCHA. Use the search portal.",
+                ? "BNMP request timed out. Use the search portal."
+                : isLikelyCaptcha
+                    ? "BNMP requires CAPTCHA. Use the search portal."
+                    : "BNMP API is currently unavailable (may require CAPTCHA). Use the search portal.",
             manual_steps: ["1. Go to https://portalbnmp.cnj.jus.br/#/pesquisa-peca", `2. Enter name: "${nome}"`, "3. Complete CAPTCHA"],
             lgpd_notice: HOMONYM_HUMAN_REVIEW_NOTICE,
         },
@@ -256,7 +283,8 @@ OSINT value: Critical for background checks and criminal record verification.`,
         required: ["nome"],
     },
     zodSchema: BnmpSchema,
-    execute: async (args, _apiConfig, cache) => executeBnmp(args as BnmpArgs, cache),
+    execute: async (args, _apiConfig, cache, context) =>
+        executeBnmp(args as BnmpArgs, cache, context?.requestId),
 });
 
 // ─── Procurados — MJSP ──────────────────────────────────────────────────────
@@ -282,16 +310,30 @@ function normalizeProcuradosText(text: string): string {
 
 export function parseProcuradosHtml(html: string): ProcuradosEntry[] {
     const entries: ProcuradosEntry[] = [];
-    const entryRegex = /lista-de-procurados\/([^/]+)\/view[^>]*>\s*\n?\s*([^<]+)\n\s*(\d{2}\/\d{2}\/\d{4})/g;
-    let match;
+    // Linear/non-overlapping pattern avoids polynomial backtracking on adversarial whitespace
+    const entryRegex = /lista-de-procurados\/([^/"'>\s]+)\/view[^>]*>([^<]+)</g;
+    const dateRegex = /(\d{2}\/\d{2}\/\d{4})/;
+    let match: RegExpExecArray | null;
     while ((match = entryRegex.exec(html)) !== null) {
-        const entryName = match[2].trim();
+        const slug = match[1];
+        if (!PROCURADOS_SLUG_REGEX.test(slug) || slug === "." || slug === ".." || slug.includes("..")) {
+            continue;
+        }
+        const rawText = match[2];
+        const dateMatch = dateRegex.exec(rawText);
+        if (!dateMatch) {
+            continue;
+        }
+        const entryName = rawText.slice(0, dateMatch.index).trim();
+        if (!entryName) {
+            continue;
+        }
         const parts = entryName.split(" - ");
         entries.push({
             name: sanitizeUntrustedText(parts[0]?.trim() || entryName, 200),
             state: sanitizeUntrustedText(parts[1]?.trim() || "N/A", 50),
-            date: match[3].trim(),
-            url: `${PROCURADOS_BASE_URL}/${match[1]}/view`,
+            date: dateMatch[1],
+            url: `${PROCURADOS_BASE_URL}/${slug}/view`,
             normalized: normalizeProcuradosText(entryName),
         });
     }
@@ -386,12 +428,13 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
         activeCtrls.add(ctrl);
         try {
             const url = offset === 0 ? PROCURADOS_BASE_URL : `${PROCURADOS_BASE_URL}?b_start:int=${offset}`;
-            const resp = await fetch(url, { signal: ctrl.signal });
+            const resp = await fetch(url, { signal: ctrl.signal, redirect: "manual" });
             if (!resp.ok) {
+                void resp.body?.cancel?.()?.catch?.(() => {});
                 pagesFailedMap.set(offset, `HTTP ${resp.status}`);
                 return;
             }
-            const htmlBytes = await readResponseBytesBounded(resp, MAX_PROCURADOS_HTML_BYTES, "Procurados HTML");
+            const htmlBytes = await readBodyBytesBounded(resp, MAX_PROCURADOS_HTML_BYTES, "Procurados HTML");
             const html = new TextDecoder("utf-8").decode(htmlBytes);
             if (settled) return;
             pageEntries[pageIndex] = parseProcuradosHtml(html);
@@ -402,9 +445,7 @@ async function executeProcurados(args: ProcuradosArgs, cache?: Cache): Promise<L
                 offset,
                 timedOut
                     ? formatTimeoutMessage(pageTimeoutMs)
-                    : err instanceof Error
-                        ? err.message
-                        : String(err),
+                    : maskSensitiveText(err instanceof Error ? err.message : String(err), 200),
             );
         } finally {
             ctrl.cleanup();
@@ -531,43 +572,62 @@ OSINT value: Critical for background checks, due diligence, and security screeni
 
 interface ListaSujaArgs { query: string; }
 
+async function fetchListaSujaEntries(cache?: Cache): Promise<{ entries: MteListaSujaEntry[] | null; error?: string; timedOut?: boolean }> {
+    const ctrl = createTimeoutController(TIMEOUTS.HTTP_REQUEST_MS);
+    try {
+        const res = await fetch(MTE_LISTA_SUJA_CSV_URL, {
+            headers: {
+                "User-Agent": `${SERVER_NAME}/${SERVER_VERSION}`,
+                Accept: "text/csv, text/plain, */*",
+            },
+            signal: ctrl.signal,
+        });
+        if (!res.ok) {
+            void res.body?.cancel?.()?.catch?.(() => {});
+            return { entries: null, error: `HTTP ${res.status}` };
+        }
+        const buffer = await readBodyBytesBounded(res, MAX_LISTA_SUJA_CSV_BYTES, "MTE Lista Suja CSV");
+        const csvText = decodeMteCsv(buffer);
+        const parsed = parseMteListaSujaCsv(csvText);
+        // Never cache empty CSVs to avoid pinning false-negative NOT_FOUND responses
+        if (cache && parsed.length > 0) {
+            await cache.set(LISTA_SUJA_CACHE_KEY, parsed, CACHE.SENSITIVE_TTL_MS);
+        }
+        return { entries: parsed };
+    } catch (err) {
+        const timedOut = ctrl.didTimeout() || isAbortOrTimeoutError(err);
+        return {
+            entries: null,
+            timedOut,
+            error: maskSensitiveText(err instanceof Error ? err.message : String(err), 200),
+        };
+    } finally {
+        ctrl.cleanup();
+    }
+}
+
 async function executeListaSuja(args: ListaSujaArgs, cache?: Cache): Promise<LookupResult> {
     const { query } = args;
     let entries: MteListaSujaEntry[] | null = null;
     let fromCache = false;
+    let fetchError: string | undefined;
+    let timedOut = false;
 
     if (cache) {
         const cached = await cache.get<MteListaSujaEntry[]>(LISTA_SUJA_CACHE_KEY);
-        if (Array.isArray(cached)) {
+        if (Array.isArray(cached) && cached.length > 0) {
             entries = cached;
             fromCache = true;
         }
     }
 
     if (entries === null) {
-        const ctrl = createTimeoutController(TIMEOUTS.HTTP_REQUEST_MS);
-        try {
-            const res = await fetch(MTE_LISTA_SUJA_CSV_URL, {
-                headers: {
-                    "User-Agent": `${SERVER_NAME}/${SERVER_VERSION}`,
-                    Accept: "text/csv, text/plain, */*",
-                },
-                signal: ctrl.signal,
-            });
-            if (res.ok) {
-                const buffer = await readResponseBytesBounded(res, MAX_LISTA_SUJA_CSV_BYTES, "MTE Lista Suja CSV");
-                const csvText = decodeMteCsv(buffer);
-                const parsed = parseMteListaSujaCsv(csvText);
-                entries = parsed;
-                if (cache) {
-                    await cache.set(LISTA_SUJA_CACHE_KEY, entries);
-                }
-            }
-        } catch {
-            /* fall through to guided fallback without caching errors */
-        } finally {
-            ctrl.cleanup();
-        }
+        const outcome = await deduplicate(`inflight:${LISTA_SUJA_CACHE_KEY}`, () =>
+            fetchListaSujaEntries(cache)
+        );
+        entries = outcome.entries;
+        fetchError = outcome.error;
+        timedOut = Boolean(outcome.timedOut);
     }
 
     if (entries !== null) {
@@ -594,6 +654,9 @@ async function executeListaSuja(args: ListaSujaArgs, cache?: Cache): Promise<Loo
         ok: true,
         data: attachLgpdNotice({
             query,
+            status: "UNAVAILABLE",
+            ...(timedOut ? { timed_out: true } : {}),
+            ...(fetchError ? { upstream_error: fetchError } : {}),
             source: "Portal da Transparência / MTE",
             instruction: `Unable to fetch the MTE Lista Suja CSV automatically. To verify if "${query}" appears on the Lista Suja (slave labor blacklist), check:`,
             manual_urls: [

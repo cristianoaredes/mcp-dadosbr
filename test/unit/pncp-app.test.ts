@@ -71,7 +71,10 @@ it("queries /api/search/ for keyword requests and preserves the portal fallback"
     content: [{
       type: "text",
       text: JSON.stringify({
-        query: "informática e TI", note: "PNCP API may be temporarily unavailable.",
+        query: "informática e TI",
+        status: "UNAVAILABLE",
+        upstream_error: "HTTP 400",
+        note: "PNCP API may be temporarily unavailable.",
         search_url: "https://pncp.gov.br/app/editais?q=inform%C3%A1tica%20e%20TI",
       }, null, 2),
     }],

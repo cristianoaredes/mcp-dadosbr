@@ -11,7 +11,9 @@ import {
   isAbortOrTimeoutError,
   raceWithTimeoutAndSignal,
 } from "../shared/utils/timeout.js";
-import { sanitizeUntrustedText } from "../shared/agentic-guard.js";
+import { sanitizeExternalUrl, sanitizeUntrustedText } from "../shared/agentic-guard.js";
+import { readResponseJsonBounded } from "../shared/bounded-read.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 
 export interface SearchResult {
   title: string;
@@ -99,7 +101,7 @@ export class TavilyProvider implements SearchProvider {
         const result = r as { title?: string; url?: string; content?: string };
         return {
           title: sanitizeUntrustedText(result.title || "", 300),
-          url: result.url || "",
+          url: sanitizeExternalUrl(result.url),
           snippet: sanitizeUntrustedText(result.content || "", 2000),
           untrusted_source: true,
         };
@@ -126,7 +128,7 @@ export class TavilyProvider implements SearchProvider {
         );
       }
 
-      return Result.err(new Error(`Tavily search failed: ${err.message}`));
+      return Result.err(new Error(`Tavily search failed: ${maskSensitiveText(err.message || "unknown error", 200)}`));
     }
   }
 }
@@ -170,6 +172,7 @@ export class PerplexityProvider implements SearchProvider {
     try {
       const response = await fetch("https://api.perplexity.ai/chat/completions", {
         method: "POST",
+        redirect: "manual",
         headers: {
           "Authorization": `Bearer ${this.apiKey}`,
           "Content-Type": "application/json"
@@ -190,7 +193,13 @@ export class PerplexityProvider implements SearchProvider {
         })
       });
 
+      if (response.status >= 300 && response.status < 400) {
+        void response.body?.cancel?.()?.catch?.(() => {});
+        return Result.err(new Error("Perplexity API redirect blocked"));
+      }
+
       if (!response.ok) {
+        void response.body?.cancel?.()?.catch?.(() => {});
         if (response.status === 429) {
           return Result.err(
             new RateLimitError("Perplexity API rate limit exceeded", TIMEOUTS.RATE_LIMIT_WINDOW_MS)
@@ -204,7 +213,7 @@ export class PerplexityProvider implements SearchProvider {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      const data = await response.json() as any;
+      const data = await readResponseJsonBounded(response, 2 * 1024 * 1024, "Perplexity JSON response") as any;
       if (!data || !data.choices || data.choices.length === 0) {
         return Result.ok([]);
       }
@@ -212,9 +221,9 @@ export class PerplexityProvider implements SearchProvider {
       const content = data.choices[0]?.message?.content || "";
       let url = "";
 
-      // If citations are available, use the first one as a reference link
+      // If citations are available, use the first valid http(s) citation link
       if (data.citations && data.citations.length > 0) {
-        url = data.citations[0];
+        url = sanitizeExternalUrl(data.citations[0]);
       }
 
       return Result.ok([
@@ -236,7 +245,7 @@ export class PerplexityProvider implements SearchProvider {
         return Result.err(new TimeoutError(`Perplexity search timed out after ${timeoutMs}ms`, timeoutMs));
       }
       const err = error as Error;
-      return Result.err(new Error(`Perplexity search failed: ${err.message}`));
+      return Result.err(new Error(`Perplexity search failed: ${maskSensitiveText(err.message || "unknown error", 200)}`));
     } finally {
       ctrl.cleanup();
     }
@@ -273,10 +282,10 @@ export async function getAvailableProvider(
   }
 
   // Fallback chain: Tavily -> Perplexity
-  const tavily = new TavilyProvider();
+  const tavily = createProvider("tavily");
   if (await tavily.isAvailable()) return tavily;
 
-  const perplexity = new PerplexityProvider();
+  const perplexity = createProvider("perplexity");
   if (await perplexity.isAvailable()) return perplexity;
 
   throw new Error(
@@ -284,17 +293,42 @@ export async function getAvailableProvider(
   );
 }
 
-// Enhanced search with automatic fallback
+// Enhanced search with automatic runtime fallback across available providers
 export async function searchWithFallback(
   query: string,
   maxResults: number = SEARCH.DEFAULT_MAX_RESULTS,
   preferredProvider?: ProviderType,
   options?: SearchOptions
 ): Promise<Result<SearchResult[], Error>> {
-  try {
-    const provider = await getAvailableProvider(preferredProvider);
-    return provider.search(query, maxResults, options);
-  } catch (error) {
-    return Result.err(error as Error);
+  const order: ProviderType[] =
+    preferredProvider === "perplexity"
+      ? ["perplexity", "tavily"]
+      : ["tavily", "perplexity"];
+
+  let lastError: Error | undefined;
+  let triedAny = false;
+
+  for (const type of order) {
+    const provider = createProvider(type);
+    if (!(await provider.isAvailable())) continue;
+    triedAny = true;
+    const result = await provider.search(query, maxResults, options);
+    if (result.ok) {
+      return result;
+    }
+    lastError = result.error;
+    // Do not fall back on caller-initiated cancellation
+    if (options?.signal?.aborted) {
+      return result;
+    }
   }
+
+  if (!triedAny) {
+    return Result.err(
+      new Error(
+        "No search providers available. Configure TAVILY_API_KEY or PERPLEXITY_API_KEY to use search features."
+      )
+    );
+  }
+  return Result.err(lastError ?? new Error("All search providers failed"));
 }

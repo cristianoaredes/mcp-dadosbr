@@ -3,6 +3,10 @@
  * All timeouts can be configured via environment variables
  */
 
+import { createLogger } from "../infrastructure/logger.js";
+
+const timeoutsLogger = createLogger("timeouts");
+
 /**
  * Get timeout value from environment or use default
  * @param envVar - Environment variable name
@@ -10,12 +14,17 @@
  * @returns Timeout in milliseconds
  */
 function getTimeoutMs(envVar: string, defaultValue: number): number {
-  const value = process.env[envVar];
+  const env = typeof process !== "undefined" ? process.env : undefined;
+  const value = env?.[envVar];
   if (!value) return defaultValue;
 
-  const parsed = parseInt(value, 10);
-  if (isNaN(parsed) || parsed <= 0) {
-    console.warn(`[Config] Invalid timeout value for ${envVar}: ${value}, using default: ${defaultValue}ms`);
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    timeoutsLogger.warn("config.invalid_timeout", {
+      envVar,
+      value,
+      defaultValue,
+    });
     return defaultValue;
   }
 

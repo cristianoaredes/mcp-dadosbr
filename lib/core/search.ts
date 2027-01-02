@@ -74,7 +74,7 @@ export async function executeSearch(
 
       return {
         ok: false,
-        error: searchResult.error.message
+        error: maskSensitiveText(searchResult.error.message, 200)
       };
     }
 
@@ -130,7 +130,7 @@ export async function executeSearch(
 
     return {
       ok: false,
-      error: errorMessage
+      error: maskSensitiveText(errorMessage, 200)
     };
   }
 }

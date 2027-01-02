@@ -5,6 +5,7 @@
 import { Env, getCorsHeaders } from "../adapters/cloudflare.js";
 import { createLogger } from "../infrastructure/logger.js";
 import { maskClientIp } from "../shared/log-redaction.js";
+import { sha256Hex } from "../shared/cache-keys.js";
 import type { RequestContext } from "../infrastructure/tracing.js";
 
 const authLogger = createLogger("worker-auth");
@@ -30,12 +31,12 @@ export function isPublicPath(pathname: string): boolean {
 const textEncoder = new TextEncoder();
 
 export function constantTimeEqual(a: string, b: string): boolean {
-  const bufA = textEncoder.encode(a);
-  const bufB = textEncoder.encode(b);
-  const maxLen = Math.max(bufA.length, bufB.length);
-  let diff = bufA.length ^ bufB.length;
-  for (let i = 0; i < maxLen; i++) {
-    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  // Hash both inputs with Web-standard synchronous SHA-256 first so input length never leaks
+  const digestA = textEncoder.encode(sha256Hex(a));
+  const digestB = textEncoder.encode(sha256Hex(b));
+  let diff = 0;
+  for (let i = 0; i < digestA.length; i++) {
+    diff |= digestA[i] ^ digestB[i];
   }
   return diff === 0;
 }

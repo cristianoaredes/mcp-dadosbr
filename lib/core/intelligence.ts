@@ -465,6 +465,10 @@ async function executeIntelligenceInternal(
     for (const category of Object.keys(searchResults) as DorkCategory[]) {
       deduplicatedResults[category] = [];
       for (const result of searchResults[category]) {
+        if (!result.url) {
+          deduplicatedResults[category].push(result);
+          continue;
+        }
         if (!seenUrls.has(result.url)) {
           seenUrls.add(result.url);
           deduplicatedResults[category].push(result);
@@ -542,7 +546,7 @@ async function executeIntelligenceInternal(
 
     return {
       ok: false,
-      error: err.message || 'Intelligence search failed'
+      error: maskSensitiveText(err.message || 'Intelligence search failed', 200)
     };
   }
 }

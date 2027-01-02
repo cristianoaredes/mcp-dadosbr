@@ -172,11 +172,11 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
       expect(cachedResp.status).toBe(200);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-      // Invalid input -> 400 with tool validation error (-32603)
+      // Invalid input -> 400 with JSON-RPC invalid params (-32602)
       const invalidResp = await handleLookupEndpoint("cep", "invalid-cep", {});
       expect(invalidResp.status).toBe(400);
       const invalidBody = (await invalidResp.json()) as { error: string; code: number };
-      expect(invalidBody.code).toBe(-32603);
+      expect(invalidBody.code).toBe(-32602);
 
       // Upstream 404 on valid checksum CNPJ -> tool returns "CNPJ not found" -> REST endpoint maps to 404
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ message: "not found" }, 404));
@@ -456,9 +456,9 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         { MCP_CACHE: throwingKv }
       );
       expect(callThrow.error).toMatchObject({
-        code: -32602,
-        message: "Invalid parameters",
-        data: "kv outage",
+        code: -32603,
+        message: "Internal error",
+        data: "Tool execution error",
       });
 
       // Invalid params (-32602) when params is null
@@ -502,7 +502,8 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
       const internalErrResp = await handleMCPEndpoint(badRequest, {});
       expect(internalErrResp.status).toBe(500);
       const internalBody = (await internalErrResp.json()) as { error: { code: number; data: string } };
-      expect(internalBody.error).toMatchObject({ code: -32603, data: "stream aborted" });
+      expect(internalBody.error).toMatchObject({ code: -32603, data: "Internal server error" });
+      expect(internalBody.error.data).not.toContain("stream aborted");
       expect(errSpy).toHaveBeenCalled();
 
       const healthResp = await handleHealthCheck();
@@ -556,7 +557,8 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         ctx
       );
       expect(cnpjResp.status).toBe(200);
-      expect(process.env.TAVILY_API_KEY).toBe("tvly-worker");
+      // After worker.fetch completes, secrets synced via syncWorkerEnv must be restored
+      expect(process.env.TAVILY_API_KEY).toBeUndefined();
 
       // URL-encoded slash in formatted CNPJ (%2F) is decoded safely before lookup
       const encodedCnpjResp = await worker.fetch(

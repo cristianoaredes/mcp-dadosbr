@@ -3,7 +3,7 @@
  */
 
 import { Env, getCorsHeaders } from '../adapters/cloudflare.js';
-import { SERVER_VERSION } from '../config/index.js';
+import { SERVER_VERSION } from '../config/shared.js';
 import { DORK_CATEGORIES, SEARCH_PROVIDERS } from '../core/tool-schemas.js';
 
 /**
@@ -16,7 +16,7 @@ export function generateOpenAPISchema(requestUrl: string): unknown {
     openapi: '3.0.0',
     info: {
       title: 'MCP DadosBR API',
-      description: 'Brazilian public data lookup API for CNPJ (companies) and CEP (postal codes) with advanced search capabilities',
+      description: 'Brazilian public data lookup API (29 MCP tools via /mcp, plus REST endpoints for CNPJ, CEP, search, intelligence, and sequential thinking)',
       version: SERVER_VERSION,
       contact: {
         name: 'MCP DadosBR Maintainers / DPO',

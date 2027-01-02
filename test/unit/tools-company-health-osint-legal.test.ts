@@ -93,7 +93,7 @@ describe("MCP Tools (Company, Health, OSINT, Legal, Government) & Tool Orchestra
         await executeTool("cpf_validate", { cpf: "52998224725" }, apiConfig);
       }
       expect(getMetrics().requests).toBe(100);
-      expect(errSpy).toHaveBeenCalledWith(expect.stringMatching(/^\[metrics\] requests=100 /));
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('"message":"tools.metrics_summary"'));
 
       resetMetrics();
       expect(getMetrics()).toMatchObject({ requests: 0, errors: 0, cacheHits: 0, totalTime: 0 });
@@ -444,10 +444,10 @@ describe("MCP Tools (Company, Health, OSINT, Legal, Government) & Tool Orchestra
       });
 
       const errHttp = await executeTool("datajud_processos", { query: "abc" }, apiConfig);
-      expect(errHttp).toEqual({ ok: false, error: "Datajud API error: HTTP 500" });
+      expect(errHttp).toEqual({ ok: false, error: "Datajud API error: service temporarily unavailable" });
 
       const errNet = await executeTool("datajud_processos", { query: "abc" }, apiConfig);
-      expect(errNet).toEqual({ ok: false, error: "Datajud error: socket hangup" });
+      expect(errNet).toEqual({ ok: false, error: "Datajud API error: network error" });
     });
 
     it("oab_advogado, bnmp_mandados, lista_suja_lookup and procurados_lookup cover happy paths and fallbacks", async () => {

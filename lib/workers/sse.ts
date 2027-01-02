@@ -4,7 +4,8 @@
  */
 
 import { Env, handleMCPRequest, corsHeaders } from "../adapters/cloudflare.js";
-import { SERVER_VERSION } from "../config/index.js";
+import { SERVER_VERSION } from "../config/shared.js";
+import { BodySizeLimitError, readBodyTextBounded } from "../shared/bounded-read.js";
 import { MCPRequest } from "../types/index.js";
 import { TIMEOUTS } from "../config/timeouts.js";
 import { createLogger } from "../infrastructure/logger.js";
@@ -120,8 +121,18 @@ export async function handleSSEEndpoint(
     }
 
     let message = "";
-    if (id) message += `id: ${id}\n`;
-    if (event) message += `event: ${event}\n`;
+    if (id !== undefined && id !== null) {
+      const rawId = String(id);
+      if (/^[A-Za-z0-9._:-]{1,128}$/.test(rawId)) {
+        message += `id: ${rawId}\n`;
+      }
+    }
+    if (event) {
+      const rawEvent = String(event);
+      if (/^[A-Za-z0-9._:-]{1,64}$/.test(rawEvent)) {
+        message += `event: ${rawEvent}\n`;
+      }
+    }
     message += `data: ${JSON.stringify(data)}\n\n`;
 
     try {
@@ -226,45 +237,69 @@ export async function handleSSEEndpoint(
           void (async () => {
             try {
               const MAX_SSE_BODY_BYTES = 1024 * 1024;
-              const contentLengthHeader = request.headers?.get("content-length");
-              if (contentLengthHeader) {
-                const parsedLen = Number.parseInt(contentLengthHeader, 10);
-                if (Number.isFinite(parsedLen) && parsedLen > MAX_SSE_BODY_BYTES) {
-                  throw new Error("Request body exceeds 1MB limit");
-                }
-              }
-              const body = await request.text();
-              if (new TextEncoder().encode(body).byteLength > MAX_SSE_BODY_BYTES) {
-                throw new Error("Request body exceeds 1MB limit");
-              }
+              const body = await readBodyTextBounded(request, MAX_SSE_BODY_BYTES, "Request body");
               if (body && !closed) {
-                const mcpRequest: MCPRequest = JSON.parse(body);
+                const parsed: unknown = JSON.parse(body);
+                if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                  if (!closed) {
+                    sendSSEMessage(
+                      {
+                        jsonrpc: "2.0",
+                        id: null,
+                        error: {
+                          code: -32600,
+                          message: "Invalid Request",
+                          data: "JSON-RPC payload must be an object",
+                        },
+                      },
+                      "message"
+                    );
+                  }
+                  return;
+                }
+                const mcpRequest = parsed as MCPRequest;
                 const response = await handleMCPRequest(mcpRequest, env, requestContext);
                 if (!closed) {
-                  sendSSEMessage(
-                    response,
-                    "message",
-                    mcpRequest.id?.toString()
-                  );
+                  const rawId = mcpRequest.id;
+                  const sseId =
+                    typeof rawId === "number" || typeof rawId === "string"
+                      ? String(rawId)
+                      : undefined;
+                  sendSSEMessage(response, "message", sseId);
                 }
               }
             } catch (error) {
+              if (error instanceof BodySizeLimitError) {
+                if (!closed) {
+                  sendSSEMessage(
+                    {
+                      jsonrpc: "2.0",
+                      id: null,
+                      error: {
+                        code: -32600,
+                        message: "Payload Too Large",
+                        data: "Request body exceeds 1MB limit",
+                      },
+                    },
+                    "message"
+                  );
+                }
+                return;
+              }
               sseLogger.error(
                 "sse.request_error",
                 { error: maskSensitiveText(error instanceof Error ? error.message : String(error)) },
                 requestContext?.requestId
               );
               if (!closed) {
-                const tooLarge =
-                  error instanceof Error && error.message.includes("exceeds 1MB limit");
                 sendSSEMessage(
                   {
                     jsonrpc: "2.0",
                     id: null,
                     error: {
-                      code: tooLarge ? -32600 : -32700,
-                      message: tooLarge ? "Payload Too Large" : "Parse error",
-                      data: tooLarge ? "Request body exceeds 1MB limit" : "Invalid JSON payload",
+                      code: -32700,
+                      message: "Parse error",
+                      data: "Invalid JSON payload",
                     },
                   },
                   "error"

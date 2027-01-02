@@ -6,6 +6,11 @@ import { registerTool } from "../core/registry.js";
 import { httpJson } from "../core/http-client.js";
 import { CnesSchema } from "../core/tool-schemas.js";
 import { buildHashedCacheKey } from "../shared/cache-keys.js";
+import {
+    sanitizeExternalPayload,
+    UNTRUSTED_EXTERNAL_DATA_NOTICE,
+} from "../shared/agentic-guard.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 import { Cache, LookupResult } from "../types/index.js";
 
 const CNES_API = "https://apidadosabertos.saude.gov.br/cnes";
@@ -61,6 +66,7 @@ async function executeCnes(args: CnesArgs, cache?: Cache): Promise<LookupResult>
     const endpoint = tipo === "profissional" ? `${CNES_API}/profissionais` : `${CNES_API}/estabelecimentos`;
     const url = `${endpoint}?${params.toString()}`;
     const cacheKey = buildHashedCacheKey("cnes", url);
+    let upstreamError: string | undefined;
     try {
         if (cache) {
             const cached = await cache.get(cacheKey);
@@ -68,12 +74,30 @@ async function executeCnes(args: CnesArgs, cache?: Cache): Promise<LookupResult>
         }
         const result = await httpJson(url);
         if (result.ok) {
-            const payload = { ...args, results: result.data, source: "CNES — DataSUS" };
+            const payload = {
+                ...args,
+                results: sanitizeExternalPayload(result.data),
+                source: "CNES — DataSUS",
+                untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
+            };
             if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
-    } catch { /* fall through */ }
-    return { ok: true, data: { ...args, source: "CNES (DataSUS)", search_url: "http://cnes.datasus.gov.br/", note: "CNES API unavailable. Use the DataSUS portal." } };
+        upstreamError = maskSensitiveText(result.error || "unavailable", 200);
+    } catch (err) {
+        upstreamError = maskSensitiveText(err instanceof Error ? err.message : String(err), 200);
+    }
+    return {
+        ok: true,
+        data: {
+            ...args,
+            status: "UNAVAILABLE",
+            ...(upstreamError ? { upstream_error: upstreamError } : {}),
+            source: "CNES (DataSUS)",
+            search_url: "http://cnes.datasus.gov.br/",
+            note: "CNES API unavailable. Use the DataSUS portal.",
+        },
+    };
 }
 
 registerTool({

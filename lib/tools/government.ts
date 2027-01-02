@@ -15,6 +15,8 @@ import { Cache, LookupResult } from "../types/index.js";
 import { PNCP_ORIGIN, pncpCnpj, pncpDate, positiveInteger } from "../shared/pncp.js";
 import { buildHashedCacheKey } from "../shared/cache-keys.js";
 import { attachLgpdNotice, HOMONYM_HUMAN_REVIEW_NOTICE } from "../shared/compliance-notices.js";
+import { sanitizeExternalPayload } from "../shared/agentic-guard.js";
+import { maskSensitiveText } from "../shared/log-redaction.js";
 
 // ─── IBGE Localidades ───────────────────────────────────────────────────────
 
@@ -275,15 +277,27 @@ async function executeCeisCnep(args: CeisCnepArgs, cache?: Cache): Promise<Looku
     const results: Record<string, unknown> = {};
     const errors: string[] = [];
 
+    const isNumericCnpj = args.query.replace(/\D/g, "").length === 14;
+    const isTransientFailure = (err?: string) =>
+        Boolean(err && /rate limited|temporarily unavailable|timeout|network error|circuit breaker/i.test(err));
+
     const fetchSanctions = async (url: string, name: string) => {
         const fullUrl = `${url}?cnpjSancionado=${encodeURIComponent(args.query)}&pagina=${pagina}`;
         const result = await httpJson(fullUrl, headers);
-        if (result.ok) { results[name] = result.data; }
-        else {
-            const nameUrl = `${url}?nomeSancionado=${encodeURIComponent(args.query)}&pagina=${pagina}`;
-            const nameResult = await httpJson(nameUrl, headers);
-            if (nameResult.ok) { results[name] = nameResult.data; }
-            else { errors.push(`${name}: ${nameResult.error || "Request failed"}`); }
+        if (result.ok) {
+            results[name] = sanitizeExternalPayload(result.data);
+            return;
+        }
+        if (isNumericCnpj || isTransientFailure(result.error)) {
+            errors.push(`${name}: ${maskSensitiveText(result.error || "Request failed", 200)}`);
+            return;
+        }
+        const nameUrl = `${url}?nomeSancionado=${encodeURIComponent(args.query)}&pagina=${pagina}`;
+        const nameResult = await httpJson(nameUrl, headers);
+        if (nameResult.ok) {
+            results[name] = sanitizeExternalPayload(nameResult.data);
+        } else {
+            errors.push(`${name}: ${maskSensitiveText(nameResult.error || "Request failed", 200)}`);
         }
     };
     const tasks: Promise<void>[] = [];
@@ -365,7 +379,7 @@ async function executePncpPublication(args: PncpArgs, cache?: Cache): Promise<Lo
     });
     if (cnpj) params.set("cnpj", cnpj);
     const url = `${PNCP_PUBLICACOES}?${params}`;
-    const cacheKey = `pncp:pub:${url}`;
+    const cacheKey = buildHashedCacheKey("pncp:pub", url);
     if (cache) {
         const cached = await cache.get<CachedPayload>(cacheKey);
         if (cached && typeof cached === "object" && "data" in cached && cached.source) {
@@ -376,7 +390,12 @@ async function executePncpPublication(args: PncpArgs, cache?: Cache): Promise<Lo
     const emptyPage = { data: [], totalRegistros: 0, totalPaginas: 0, numeroPagina: pagina, paginasRestantes: 0, empty: true };
     const result = await httpJson(url, undefined, undefined, { noContent: emptyPage });
     if (!result.ok) return { ok: false, error: `Falha na consulta ao PNCP: ${result.error}` };
-    const payload = { query, results: result.data, source: PNCP_SOURCE, legal_basis: "Lei 14.133/2021" };
+    const payload = {
+        query,
+        results: sanitizeExternalPayload(result.data),
+        source: PNCP_SOURCE,
+        legal_basis: "Lei 14.133/2021",
+    };
     const source = { url, fetchedAt: new Date().toISOString() };
     if (cache) await cache.set(cacheKey, { data: payload, source });
     return {
@@ -400,7 +419,7 @@ async function executePncp(args: PncpArgs, cache?: Cache): Promise<LookupResult>
     const cnpj = pncpCnpj(cnpj_orgao);
     if (cnpj) params.set("orgao_cnpj", cnpj);
     const url = `${PNCP_SEARCH}?${params.toString()}`;
-    const cacheKey = `pncp:search:${url}`;
+    const cacheKey = buildHashedCacheKey("pncp:search", url);
     try {
         if (cache) {
             const cached = await cache.get(cacheKey);
@@ -408,13 +427,36 @@ async function executePncp(args: PncpArgs, cache?: Cache): Promise<LookupResult>
         }
         const result = await httpJson(url);
         if (result.ok) {
-            const payload = { query, results: result.data, source: PNCP_SOURCE, legal_basis: "Lei 14.133/2021" };
+            const payload = {
+                query,
+                results: sanitizeExternalPayload(result.data),
+                source: PNCP_SOURCE,
+                legal_basis: "Lei 14.133/2021",
+            };
             if (cache) await cache.set(cacheKey, payload);
             return { ok: true, data: payload };
         }
-        return { ok: true, data: { query, note: "PNCP API may be temporarily unavailable.", search_url: `https://pncp.gov.br/app/editais?q=${encodeURIComponent(query)}` } };
-    } catch {
-        return { ok: true, data: { query, note: "PNCP API connection failed.", search_url: `https://pncp.gov.br/app/editais?q=${encodeURIComponent(query)}` } };
+        return {
+            ok: true,
+            data: {
+                query,
+                status: "UNAVAILABLE",
+                upstream_error: maskSensitiveText(result.error || "unavailable", 200),
+                note: "PNCP API may be temporarily unavailable.",
+                search_url: `https://pncp.gov.br/app/editais?q=${encodeURIComponent(query)}`,
+            },
+        };
+    } catch (err) {
+        return {
+            ok: true,
+            data: {
+                query,
+                status: "UNAVAILABLE",
+                upstream_error: maskSensitiveText(err instanceof Error ? err.message : String(err), 200),
+                note: "PNCP API connection failed.",
+                search_url: `https://pncp.gov.br/app/editais?q=${encodeURIComponent(query)}`,
+            },
+        };
     }
 }
 
@@ -453,7 +495,7 @@ async function executeQueridoDiario(args: QueridoDiarioArgs, cache?: Cache): Pro
     if (until) params.set("published_until", until);
     if (!query?.trim()) params.set("sort_by", "descending_date");
     const url = `${QUERIDO_DIARIO_API}/gazettes?${params.toString()}`;
-    const cacheKey = `querido_diario:${url}`;
+    const cacheKey = buildHashedCacheKey("querido_diario", url);
     try {
         if (cache) {
             const cached = await cache.get<CachedPayload>(cacheKey);
@@ -463,7 +505,12 @@ async function executeQueridoDiario(args: QueridoDiarioArgs, cache?: Cache): Pro
         }
         const result = await httpJson(url);
         if (result.ok) {
-            const payload = { query, results: result.data, source: "Querido Diário — Open Knowledge Brasil", note: "Municipal official gazettes. Territory IDs follow IBGE codes." };
+            const payload = {
+                query,
+                results: sanitizeExternalPayload(result.data),
+                source: "Querido Diário — Open Knowledge Brasil",
+                note: "Municipal official gazettes. Territory IDs follow IBGE codes.",
+            };
             const source = { url, fetchedAt: new Date().toISOString() };
             if (cache) await cache.set(cacheKey, { data: payload, source });
             return {
@@ -472,9 +519,9 @@ async function executeQueridoDiario(args: QueridoDiarioArgs, cache?: Cache): Pro
                 source,
             };
         }
-        return { ok: false, error: result.error || "Querido Diário API request failed" };
+        return { ok: false, error: maskSensitiveText(result.error || "Querido Diário API request failed", 200) };
     } catch (err) {
-        return { ok: false, error: `Querido Diário error: ${err instanceof Error ? err.message : String(err)}` };
+        return { ok: false, error: `Querido Diário error: ${maskSensitiveText(err instanceof Error ? err.message : String(err), 200)}` };
     }
 }
 

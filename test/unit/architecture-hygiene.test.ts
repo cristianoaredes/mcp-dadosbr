@@ -176,8 +176,8 @@ describe("FND-0012 / TCK-0024: Architecture Hygiene, Contract Unification & Work
     await reader.cancel();
   });
 
-  it("propagates all allowlisted Worker API keys via syncWorkerEnv and worker.fetch without leaking control secrets or KV bindings", async () => {
-    syncWorkerEnv({
+  it("propagates all allowlisted Worker API keys via syncWorkerEnv and restores them after worker.fetch without leaking control secrets or KV bindings", async () => {
+    const restore = syncWorkerEnv({
       TAVILY_API_KEY: "tvly-sync",
       PERPLEXITY_API_KEY: "pplx-sync",
       TRANSPARENCIA_API_KEY: "transp-sync",
@@ -193,10 +193,11 @@ describe("FND-0012 / TCK-0024: Architecture Hygiene, Contract Unification & Work
     expect(process.env.MCP_API_KEY).toBeUndefined();
     expect(process.env.MCP_KV).toBeUndefined();
 
-    delete process.env.TAVILY_API_KEY;
-    delete process.env.PERPLEXITY_API_KEY;
-    delete process.env.TRANSPARENCIA_API_KEY;
-    delete process.env.DATAJUD_API_KEY;
+    restore();
+    expect(process.env.TAVILY_API_KEY).toBeUndefined();
+    expect(process.env.PERPLEXITY_API_KEY).toBeUndefined();
+    expect(process.env.TRANSPARENCIA_API_KEY).toBeUndefined();
+    expect(process.env.DATAJUD_API_KEY).toBeUndefined();
 
     const ctx = {
       waitUntil: vi.fn(),
@@ -214,10 +215,11 @@ describe("FND-0012 / TCK-0024: Architecture Hygiene, Contract Unification & Work
       ctx
     );
 
-    expect(process.env.TAVILY_API_KEY).toBe("tvly-fetch");
-    expect(process.env.PERPLEXITY_API_KEY).toBe("pplx-fetch");
-    expect(process.env.TRANSPARENCIA_API_KEY).toBe("transp-fetch");
-    expect(process.env.DATAJUD_API_KEY).toBe("datajud-fetch");
+    // Must be restored cleanly after worker.fetch finishes (no isolate secret leak)
+    expect(process.env.TAVILY_API_KEY).toBeUndefined();
+    expect(process.env.PERPLEXITY_API_KEY).toBeUndefined();
+    expect(process.env.TRANSPARENCIA_API_KEY).toBeUndefined();
+    expect(process.env.DATAJUD_API_KEY).toBeUndefined();
   });
 
   it("removes orphan patch file and broken test:sse package script", () => {

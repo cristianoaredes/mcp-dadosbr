@@ -12,6 +12,7 @@ import { handleLookupEndpoint, handleSearchEndpoint } from "../../lib/workers/re
 import { authenticateRequest } from "../../lib/workers/auth.js";
 import { TOOL_SCHEMAS } from "../../lib/core/tool-schemas.js";
 import { generateOpenAPISchema } from "../../lib/workers/openapi.js";
+import { RequestContext } from "../../lib/infrastructure/tracing.js";
 
 const ROOT = resolve(process.cwd());
 
@@ -186,12 +187,18 @@ describe("Audit Wave 4 Hardening (TCK-0047..TCK-0057)", () => {
     expect(masked).not.toContain("xyz");
 
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const req = new Request("https://worker.example/search", {
-      method: "POST",
-      body: "{bad",
-    });
-    await handleSearchEndpoint(req, {});
-    expect(errSpy).not.toHaveBeenCalledWith(expect.stringContaining("tok_123456"));
+    const req = {
+      headers: new Headers(),
+      text: vi.fn().mockRejectedValue(new Error("boom api_key=tok_123456")),
+    } as unknown as Request;
+    const res = await handleSearchEndpoint(req, {}, new RequestContext("req-wave5-56"));
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("Internal server error");
+    const logged = errSpy.mock.calls.map((args) => String(args[0])).join("\n");
+    expect(logged).toContain("rest.handler_error");
+    expect(logged).toContain("req-wave5-56");
+    expect(logged).not.toContain("tok_123456");
   });
 
   it("TCK-0057: OpenAPI includes /health and /intelligence include_partners", () => {

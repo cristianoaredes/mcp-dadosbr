@@ -20,23 +20,21 @@ interface KVNamespace {
 
 export class MemoryCache implements Cache {
   private cache = new Map<string, CacheEntry>();
-  private accessOrder = new Map<string, number>();
-  private accessCounter = 0;
   private maxSize: number;
   private ttl: number;
-  private cleanupInterval?: NodeJS.Timeout;
+  private cleanupInterval?: ReturnType<typeof setInterval>;
 
   constructor(
     maxSize: number = CACHE.DEFAULT_SIZE,
     ttl: number = CACHE.DEFAULT_TTL_MS
   ) {
-    this.maxSize = maxSize;
+    this.maxSize = Number.isFinite(maxSize) && maxSize > 0 ? Math.floor(maxSize) : 0;
     this.ttl = Number.isFinite(ttl) && ttl > 0
       ? Math.min(ttl, CACHE.MAX_TTL_MS)
       : CACHE.DEFAULT_TTL_MS;
 
     // Optional: Start background cleanup
-    if (process.env.MCP_CACHE_BACKGROUND_CLEANUP === "true") {
+    if (typeof process !== "undefined" && process.env?.MCP_CACHE_BACKGROUND_CLEANUP === "true") {
       this.startBackgroundCleanup();
     }
   }
@@ -49,18 +47,24 @@ export class MemoryCache implements Cache {
     // Check expiration
     if (Date.now() > entry.expires) {
       this.cache.delete(key);
-      this.accessOrder.delete(key);
       return null;
     }
 
-    // Update access order
-    this.accessOrder.set(key, ++this.accessCounter);
+    // O(1) LRU refresh via Map insertion order
+    this.cache.delete(key);
+    this.cache.set(key, entry);
     return entry.data as T;
   }
 
   set<T = unknown>(key: string, data: T, ttlMs?: number): void {
-    // Evict if at capacity and key doesn't exist
-    if (this.cache.size >= this.maxSize && !this.cache.has(key)) {
+    if (this.maxSize <= 0) {
+      return;
+    }
+
+    const exists = this.cache.has(key);
+    if (exists) {
+      this.cache.delete(key);
+    } else if (this.cache.size >= this.maxSize) {
       this.evictLRU();
     }
 
@@ -69,18 +73,14 @@ export class MemoryCache implements Cache {
         ? Math.min(ttlMs, this.ttl)
         : this.ttl;
 
-    // Set entry
+    // Set entry at the most-recently-used tail
     this.cache.set(key, {
       data,
       expires: Date.now() + effectiveTtl,
     });
-
-    // Update access order
-    this.accessOrder.set(key, ++this.accessCounter);
   }
 
   delete(key: string): boolean {
-    this.accessOrder.delete(key);
     return this.cache.delete(key);
   }
 
@@ -90,9 +90,7 @@ export class MemoryCache implements Cache {
     }, CACHE.CLEANUP_INTERVAL_MS);
 
     // Prevent interval from keeping process alive
-    if (this.cleanupInterval.unref) {
-      this.cleanupInterval.unref();
-    }
+    this.cleanupInterval.unref?.();
   }
 
   private cleanup(): void {
@@ -100,23 +98,14 @@ export class MemoryCache implements Cache {
     for (const [key, entry] of this.cache.entries()) {
       if (now > entry.expires) {
         this.cache.delete(key);
-        this.accessOrder.delete(key);
       }
     }
   }
 
   private evictLRU(): void {
-    let oldestKey = "";
-    let oldestAccess = Infinity;
-    for (const [key, accessTime] of this.accessOrder.entries()) {
-      if (accessTime < oldestAccess) {
-        oldestAccess = accessTime;
-        oldestKey = key;
-      }
-    }
-    if (oldestKey) {
+    const oldestKey = this.cache.keys().next().value;
+    if (oldestKey !== undefined) {
       this.cache.delete(oldestKey);
-      this.accessOrder.delete(oldestKey);
     }
   }
 
@@ -128,8 +117,6 @@ export class MemoryCache implements Cache {
     }
 
     this.cache.clear();
-    this.accessOrder.clear();
-    this.accessCounter = 0;
   }
 
   entries(): [string, unknown][] {
