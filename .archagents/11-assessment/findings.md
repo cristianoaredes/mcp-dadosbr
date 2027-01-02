@@ -763,3 +763,174 @@ Risco de regressão silenciosa em controles de segurança/DoS do transporte HTTP
 
 #### Mitigação sugerida
 Expandir `test/unit/cli-http-security.test.ts` (ou nova suíte dedicada) cobrindo `429`, `413`, `400`, `extraAllowedHosts`, handshake/fechamento SSE em `GET /mcp`/`POST /messages`, timeout do shutdown e todos os handlers/exceções de `createMCPServer()`.
+
+---
+
+## Auditoria 7+1 dimensões — HEAD `880602a` (`2027-01-01`, `/ops-audit`)
+
+**Dimensões executadas:** `security`, `reliability`, `performance`, `architecture`, `test-coverage`, `observability`, `dependency`, `agentic-security` (auto-ativada por superfície MCP).
+**Dimensões puladas:** `compliance-br` (sem flag `--compliance` — **recomendado rodar `--compliance`** devido à superfície de dados pessoais BR / LGPD), `martech` (sem flag `--martech` e sem superfície de tracking/analytics), `inventory` (sem flag `--inventory`).
+**Estado do coletor (`audit-measure.py --root . --json`, `mede_o_framework: false`):**
+- `achado`: `architecture` (`cobertura-do-as-is`: `02-architecture`, `03-modules` defasados; `apps/` e `infra/` sem entrada no REGISTRY), `observability` (`cobertura-do-reflect`: `routes_coverage` e `cost_coverage` `no_data`)
+- `limpo`: `reliability` (`runs-zumbis=0`, `retro-validate=46 ok`), `performance` (`duracao-dos-runs`)
+- `nao_medido` pelo coletor externo (auditados manualmente + instrumentos nativos): `security`, `test-coverage` (Vitest não gera `.coverage.json`), `dependency` (complementado por `npm audit --omit=dev` e `npm audit`)
+
+| Finding | Dimensão | Severidade | Resumo | Ticket |
+|---|---|---|---|---|
+| `FND-0025` | `dependency` | `critical` | `cross-spawn@7.0.6` (prod via `@modelcontextprotocol/sdk@1.32.2`): 1 critical + 2 high (command injection Windows); `hono` low; `ws`/`semver` dev; `@types/express@4` vs `express@5`; `c8` não usado; `standard-version` deprecated | `TCK-0047` |
+| `FND-0026` | `security` | `high` | Injeção Lucene/ES `query_string` não escapada em `datajud_processos` | `TCK-0048` |
+| `FND-0027` | `security` | `high` | `toolMetrics` Map ilimitado via nomes arbitrários de tools desconhecidas | `TCK-0049` |
+| `FND-0028` | `agentic-security` | `high` | `structuredContent` dos 5 MCP Apps ignora `serializeBoundedToolOutput` | `TCK-0050` |
+| `FND-0029` | `security` | `medium` | `cnpj_lookup` com `minimize_pii: true` ainda cacheia PII completa + chave em claro `sfn:corretora:${cleanCnpj}` | `TCK-0051` |
+| `FND-0030` | `security` | `medium` | Limite de body ausente no Worker `/mcp` e `POST /sse`, `syncWorkerEnv` global sem cleanup, `request.params` não validado, leak em `POST /sse` e `Bearer` case-sensitive | `TCK-0052` |
+| `FND-0031` | `reliability` | `medium` | Leituras de resposta sem teto de bytes em `executeListaSuja`/`executeProcurados` e erros engolidos em `company_deep_profile` | `TCK-0053` |
+| `FND-0032` | `performance` | `medium` | `RateLimiter.clients` sem teto `maxSize` e leak de sessão SSE no `cli-http.ts` | `TCK-0054` |
+| `FND-0033` | `agentic-security` | `medium` | `22/29` schemas Zod sem `.strict()` e `UNTRUSTED_EXTERNAL_DATA_NOTICE` ausente em busca/OSINT/jurídicas | `TCK-0055` |
+| `FND-0034` | `observability` | `medium` | `maskSensitiveText` não mascara `Bearer`/`APIKey`/`api_key`/`chave-api-dados`, `requestId` ausente em `rest.handler_error`, `console.error` residual | `TCK-0056` |
+| `FND-0035` | `architecture` | `medium` | Drift de docs `.archagents/` (`133dbd5`, `TCK-0030..0032`, `_meta.json` `43/46`, `6c74db6`), `smithery.yaml` `0.6.0`, import morto `createMCPServer` no Worker e `openapi.ts`/lacunas de teste | `TCK-0057` |
+
+---
+
+### FND-0025 — Vulnerabilidades `cross-spawn` (critical/high) em produção e drift de dependências (`hono`, `ws`, `@types/express`, `c8`, `standard-version`)
+
+- **Categoria:** `dependency`
+- **Severidade:** `critical`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0047`
+- **Evidência:**
+  - `npm audit --omit=dev`: `cross-spawn@7.0.6` (via `@modelcontextprotocol/sdk@1.32.2`) — `GHSA-ghv9-86vm-4v8m` (`critical`), `GHSA-m6qr-m48x-3xhh` (`high`), `GHSA-w3gc-668g-rf8f` (`high`, CVSS `8.1`), faixa afetada `>=7.0.0 <7.1.1`; `hono@4.13.19` — `GHSA-fchq-xxfc-3c5m` (`low`, CVSS `3.7`, `<4.13.26`)
+  - `npm audit`: `ws` (`high`, 5 DoS via `miniflare` ← `wrangler`), `semver` (`moderate`, 3 ReDoS)
+  - `package.json:L85,L108,L112,L115` (`express@^5.3.0` vs `@types/express@^4.17.21`; `c8@^9.0.0` não usado; `standard-version@^9.5.0` deprecated)
+
+#### Mitigação sugerida
+Atualizar `@modelcontextprotocol/sdk` (e/ou `overrides` para `cross-spawn>=7.1.1` e `hono>=4.13.26`), revalidar `npm audit --omit=dev --audit-level=high`, alinhar `@types/express@^5.x`, remover `c8` e planejar substituição de `standard-version`.
+
+---
+
+### FND-0026 — Injeção Lucene/ES `query_string` não escapada em `datajud_processos`
+
+- **Categoria:** `security`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0048`
+- **Evidência:** `lib/tools/legal.ts:L71-L73`
+
+#### Mitigação sugerida
+Substituir `{ query_string: { query } }` por `simple_query_string` ou `match` com sanitização/escape de sintaxe Lucene e rejeição de wildcards iniciais.
+
+---
+
+### FND-0027 — `toolMetrics` Map ilimitado via nomes arbitrários de tools desconhecidas
+
+- **Categoria:** `security`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0049`
+- **Evidência:** `lib/core/tools.ts:L41,L62-L78,L163`, `lib/core/registry.ts:L62-L64`
+
+#### Mitigação sugerida
+Registrar métricas por nome apenas quando `hasTool(name)` for verdadeiro; contabilizar chamadas inválidas em bucket único `"__unknown__"`.
+
+---
+
+### FND-0028 — `structuredContent` dos 5 MCP Apps ignora `serializeBoundedToolOutput`
+
+- **Categoria:** `agentic-security`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0050`
+- **Evidência:** `lib/core/mcp-server.ts:L191-L219`
+
+#### Mitigação sugerida
+Aplicar teto de tamanho em `structuredContent` alinhado a `resolveMaxToolOutputChars()` (omitir ou paginar/truncar quando exceder o limite).
+
+---
+
+### FND-0029 — `cnpj_lookup` com `minimize_pii: true` ainda cacheia PII completa + chave em claro `sfn:corretora`
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0051`
+- **Evidência:** `lib/tools/core.ts:L91-L98`, `lib/core/lookup.ts:L65-L79`, `lib/tools/fiscal-banking.ts:L511`
+
+#### Mitigação sugerida
+Quando `minimize_pii: true`, não gravar payload completo com PII no cache (usar entrada minimizada separada ou bypass); substituir `sfn:corretora:${cleanCnpj}` por `buildHashedCacheKey`.
+
+---
+
+### FND-0030 — Worker: body sem limite de bytes, `syncWorkerEnv` global sem cleanup, `request.params` não validado e leaks de erro
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0052`
+- **Evidência:** `lib/adapters/cloudflare.ts:L53-L71,L289-L292,L373`, `lib/workers/sse.ts:L228,L253-L256`, `lib/workers/rest.ts:L105-L120`, `lib/workers/auth.ts:L65`
+
+#### Mitigação sugerida
+Impor teto de `1 MB` (HTTP `413`) em `/mcp` e `POST /sse`; isolar `env` por request em vez de mutar `process.env` globalmente; validar `request.params` retornando `-32602`; retornar mensagem fixa em parse error SSE; mapear erros de timeout/rate-limit/upstream para `504`/`429`/`502` e aceitar `Bearer` case-insensitive.
+
+---
+
+### FND-0031 — Leituras de resposta sem teto de bytes em `executeListaSuja`/`executeProcurados` e erros engolidos em `company_deep_profile`
+
+- **Categoria:** `reliability`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0053`
+- **Evidência:** `lib/tools/legal.ts:L362,L512,L522`, `lib/tools/company.ts:L193-L214`
+
+#### Mitigação sugerida
+Limitar bytes lidos em `arrayBuffer()`/`text()`, alinhar timeout hardcoded (`10_000`) a `TIMEOUTS.HTTP_REQUEST_MS` e registrar motivos por fonte em `company_deep_profile` (`errors_encountered`/`source_status`).
+
+---
+
+### FND-0032 — `RateLimiter.clients` sem teto `maxSize` e leak de sessão SSE no `cli-http.ts`
+
+- **Categoria:** `performance`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0054`
+- **Evidência:** `lib/infrastructure/rate-limiter.ts:L20,L45-L48`, `lib/adapters/cli-http.ts:L122,L430-L446,L493,L520-L530`, `lib/adapters/cli.ts:L114`
+
+#### Mitigação sugerida
+Adicionar `maxClients` com despejo LRU em `RateLimiter`, remover sessão do `Map` quando `server.connect(transport)` falhar e fechar `server` no monitor de conexões SSE; evitar instanciar `mcpServer` ocioso em `MCP_TRANSPORT=http`.
+
+---
+
+### FND-0033 — `22/29` schemas Zod sem `.strict()` e `UNTRUSTED_EXTERNAL_DATA_NOTICE` ausente em tools externas
+
+- **Categoria:** `agentic-security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0055`
+- **Evidência:** `lib/core/tool-schemas.ts:L69-L260`, `lib/core/search.ts:L80-L87`, `lib/core/intelligence.ts:L452-L458`, `lib/tools/legal.ts:L294-L334,L424-L479`
+
+#### Mitigação sugerida
+Adicionar `.strict()` aos 22 schemas restantes e anexar `untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE` uniformemente em `cnpj_search`, `cnpj_intelligence`, `procurados_lookup` e demais saídas externas.
+
+---
+
+### FND-0034 — Redação incompleta de tokens em `maskSensitiveText`, `requestId` ausente em `rest.handler_error` e logs não estruturados
+
+- **Categoria:** `observability`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0056`
+- **Evidência:** `lib/shared/log-redaction.ts:L49-L64`, `lib/workers/rest.ts:L64-L68,L134,L197,L271,L321`, `lib/core/tools.ts:L48`, `lib/core/registry.ts:L35`, `lib/config/timeouts.ts:L18`, `lib/config/index.ts:L57-L108`, `lib/infrastructure/rate-limiter.ts:L110`, `lib/adapters/cli.ts:L26,L100-L172`
+
+#### Mitigação sugerida
+Expandir `maskSensitiveText` para mascarar `Bearer`, `APIKey` e parâmetros `api_key`/`token`/`secret`/`chave-api-dados`; propagar `requestContext` para `internalServerErrorResponse`; migrar `console.error`/`console.warn` remanescentes para `createLogger`.
+
+---
+
+### FND-0035 — Drift de docs `.archagents/` (`133dbd5`, `_meta.json`), `smithery.yaml` `0.6.0`, import morto no Worker e lacunas de teste
+
+- **Categoria:** `architecture`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0057`
+- **Evidência:** `.archagents/05-integrations.md:L3`, `.archagents/02-architecture.md:L3`, `.archagents/03-modules.md:L3`, `.archagents/07-security-compliance.md:L3,L5`, `.archagents/_meta.json:L202-L219,L412-L450`, `smithery.yaml:L5`, `lib/adapters/cloudflare.ts:L1`, `lib/workers/openapi.ts:L141-L194`, `vitest.config.ts:L28`
+
+#### Mitigação sugerida
+Sincronizar docs AS-IS e `_meta.json` (`46/46 done`, HEAD atual), atualizar `smithery.yaml` para `0.7.0`, remover import não usado `createMCPServer` de `cloudflare.ts` (evita `node:fs/promises` no grafo do Worker), alinhar `openapi.ts` (`include_partners`, `/health`) e cobrir `structuredContent`/`minimize_pii`/`datajud`/unknown-tool metrics em `test/unit/`.

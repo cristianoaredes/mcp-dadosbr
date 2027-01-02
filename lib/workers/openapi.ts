@@ -132,6 +132,15 @@ export function generateOpenAPISchema(requestUrl: string): unknown {
           }
         }
       },
+      '/health': {
+        get: {
+          summary: 'Health check and KV readiness probe',
+          responses: {
+            '200': { description: 'Service healthy' },
+            '503': { description: 'Service degraded' }
+          }
+        }
+      },
       '/intelligence': {
         post: {
           summary: 'Intelligent search for Brazilian company information',
@@ -185,6 +194,10 @@ export function generateOpenAPISchema(requestUrl: string): unknown {
                       minimum: 1,
                       maximum: 10,
                       description: 'Maximum results per search query (alias for max_results_per_query)'
+                    },
+                    include_partners: {
+                      type: 'boolean',
+                      description: 'Include nominal partner/QSA dorks (overridden by server MCP_DISABLE_PARTNER_DORKS=true)'
                     }
                   },
                   required: ['cnpj']

@@ -225,7 +225,18 @@ export async function handleSSEEndpoint(
         if (request.method === "POST" && !closed) {
           void (async () => {
             try {
+              const MAX_SSE_BODY_BYTES = 1024 * 1024;
+              const contentLengthHeader = request.headers?.get("content-length");
+              if (contentLengthHeader) {
+                const parsedLen = Number.parseInt(contentLengthHeader, 10);
+                if (Number.isFinite(parsedLen) && parsedLen > MAX_SSE_BODY_BYTES) {
+                  throw new Error("Request body exceeds 1MB limit");
+                }
+              }
               const body = await request.text();
+              if (new TextEncoder().encode(body).byteLength > MAX_SSE_BODY_BYTES) {
+                throw new Error("Request body exceeds 1MB limit");
+              }
               if (body && !closed) {
                 const mcpRequest: MCPRequest = JSON.parse(body);
                 const response = await handleMCPRequest(mcpRequest, env, requestContext);
@@ -244,15 +255,16 @@ export async function handleSSEEndpoint(
                 requestContext?.requestId
               );
               if (!closed) {
+                const tooLarge =
+                  error instanceof Error && error.message.includes("exceeds 1MB limit");
                 sendSSEMessage(
                   {
                     jsonrpc: "2.0",
                     id: null,
                     error: {
-                      code: -32700,
-                      message: "Parse error",
-                      data:
-                        error instanceof Error ? error.message : "Invalid JSON",
+                      code: tooLarge ? -32600 : -32700,
+                      message: tooLarge ? "Payload Too Large" : "Parse error",
+                      data: tooLarge ? "Request body exceeds 1MB limit" : "Invalid JSON payload",
                     },
                   },
                   "error"

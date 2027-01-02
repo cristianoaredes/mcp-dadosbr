@@ -1,4 +1,3 @@
-import { createMCPServer } from "../core/mcp-server.js";
 import { KVCache } from "../core/cache.js";
 import { resolveApiConfig, resolveCacheTTL, SERVER_VERSION } from "../config/index.js";
 import { TOOL_DEFINITIONS, executeTool } from "../core/tools.js";
@@ -15,6 +14,7 @@ import {
 
 const cloudflareLogger = createLogger("cloudflare");
 const DEFAULT_HEALTH_KV_TIMEOUT_MS = 1000;
+const MAX_WORKER_BODY_BYTES = 1024 * 1024; // 1 MB
 
 // Cloudflare Worker types
 declare global {
@@ -60,14 +60,25 @@ const WORKER_ENV_KEYS = [
 /**
  * Propagate allowlisted Worker secret bindings into process.env for tool execution.
  */
-export function syncWorkerEnv(env?: Env): void {
-  if (!env || typeof process === "undefined" || !process.env) return;
+export function syncWorkerEnv(env?: Env): () => void {
+  if (!env || typeof process === "undefined" || !process.env) return () => {};
+  const previous = new Map<string, string | undefined>();
   for (const key of WORKER_ENV_KEYS) {
     const value = env[key];
     if (typeof value === "string" && value.length > 0) {
+      previous.set(key, process.env[key]);
       process.env[key] = value;
     }
   }
+  return () => {
+    for (const [key, prev] of previous.entries()) {
+      if (prev === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = prev;
+      }
+    }
+  };
 }
 
 
@@ -262,7 +273,7 @@ export async function handleMCPRequest(
   env: Env,
   requestContext?: RequestContext
 ): Promise<MCPResponse> {
-  syncWorkerEnv(env);
+  const restoreEnv = syncWorkerEnv(env);
   const activeContext = requestContext ?? new RequestContext();
 
   const serverConfig: ServerConfig = {
@@ -287,9 +298,26 @@ export async function handleMCPRequest(
           },
         };
 
-      case "tools/call":
-        const params = request.params as { name: string; arguments: unknown };
-        const { name, arguments: args } = params;
+      case "tools/call": {
+        const rawParams = request.params;
+        if (
+          !rawParams ||
+          typeof rawParams !== "object" ||
+          Array.isArray(rawParams) ||
+          typeof (rawParams as { name?: unknown }).name !== "string" ||
+          !(rawParams as { name: string }).name.trim()
+        ) {
+          return {
+            jsonrpc: "2.0",
+            id: request.id,
+            error: {
+              code: -32602,
+              message: "Invalid params",
+              data: "tools/call requires an object params with a non-empty string 'name'",
+            },
+          };
+        }
+        const { name, arguments: args } = rawParams as { name: string; arguments: unknown };
 
         try {
           const result = await executeTool(name, args, apiConfig, cache, {
@@ -336,6 +364,7 @@ export async function handleMCPRequest(
             },
           };
         }
+      }
 
       default:
         return {
@@ -358,6 +387,8 @@ export async function handleMCPRequest(
         data: error instanceof Error ? error.message : "Unknown error",
       },
     };
+  } finally {
+    restoreEnv();
   }
 }
 
@@ -366,11 +397,55 @@ export async function handleMCPEndpoint(
   env: Env,
   requestContext?: RequestContext
 ): Promise<Response> {
-  syncWorkerEnv(env);
+  const restoreEnv = syncWorkerEnv(env);
   const activeContext = requestContext ?? new RequestContext();
 
   try {
+    const contentLengthHeader = request.headers?.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(contentLength) && contentLength > MAX_WORKER_BODY_BYTES) {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32600,
+              message: "Payload Too Large",
+              data: "Request body exceeds 1MB limit",
+            },
+          }),
+          {
+            status: 413,
+            headers: {
+              "Content-Type": "application/json",
+              ...corsHeaders,
+            },
+          }
+        );
+      }
+    }
     const body = await request.text();
+    if (new TextEncoder().encode(body).byteLength > MAX_WORKER_BODY_BYTES) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32600,
+            message: "Payload Too Large",
+            data: "Request body exceeds 1MB limit",
+          },
+        }),
+        {
+          status: 413,
+          headers: {
+            "Content-Type": "application/json",
+            ...corsHeaders,
+          },
+        }
+      );
+    }
     let mcpRequest: MCPRequest;
 
     try {
@@ -430,6 +505,8 @@ export async function handleMCPEndpoint(
         },
       }
     );
+  } finally {
+    restoreEnv();
   }
 }
 

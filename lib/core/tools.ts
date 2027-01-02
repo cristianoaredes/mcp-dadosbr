@@ -17,6 +17,7 @@ import {
   executeRegisteredTool,
   getToolCount,
 } from "../tools/index.js";
+import { hasTool } from "./registry.js";
 
 const toolsLogger = createLogger("tools");
 
@@ -62,7 +63,9 @@ function recordMetrics(
   if (error) metrics.errors++;
 
   if (toolName) {
-    const existing = toolMetrics.get(toolName) ?? {
+    // Bound toolMetrics cardinality to registered tools only (prevent memory exhaustion via unknown tool names)
+    const metricKey = hasTool(toolName) ? toolName : "__unknown__";
+    const existing = toolMetrics.get(metricKey) ?? {
       requests: 0,
       errors: 0,
       cacheHits: 0,
@@ -74,7 +77,7 @@ function recordMetrics(
     if (elapsed > existing.maxTimeMs) existing.maxTimeMs = elapsed;
     if (fromCache) existing.cacheHits++;
     if (error) existing.errors++;
-    toolMetrics.set(toolName, existing);
+    toolMetrics.set(metricKey, existing);
   }
 
   if (metrics.requests - lastMetricsLog >= 100) {

@@ -4,8 +4,8 @@
 
 import { registerTool } from "../core/registry.js";
 import { deduplicate, getPendingRequestCount, lookup } from "../core/lookup.js";
-import { CepSchema } from "../core/validation.js";
 import {
+    CepLookupSchema,
     CnpjIntelligenceSchema,
     CnpjLookupSchema,
     CnpjSearchSchema,
@@ -91,11 +91,15 @@ registerTool({
     zodSchema: CnpjLookupSchema,
     execute: async (args, apiConfig, cache) => {
         const parsed = args as { cnpj: string; minimize_pii?: boolean };
-        const result = await lookup("cnpj", parsed.cnpj, apiConfig, cache);
-        if (result.ok && parsed.minimize_pii) {
-            return { ...result, data: minimizeCnpjPii(result.data) };
+        // Never write unminimized PII to cache when minimize_pii=true
+        if (parsed.minimize_pii) {
+            const readOnlyCache = cache
+                ? { get: <T = unknown>(key: string) => cache.get<T>(key), set: () => {} }
+                : undefined;
+            const result = await lookup("cnpj", parsed.cnpj, apiConfig, readOnlyCache);
+            return result.ok ? { ...result, data: minimizeCnpjPii(result.data) } : result;
         }
-        return result;
+        return await lookup("cnpj", parsed.cnpj, apiConfig, cache);
     },
 });
 
@@ -109,7 +113,7 @@ registerTool({
         properties: { cep: { type: "string", description: "Brazilian CEP postal code (with or without formatting)" } },
         required: ["cep"],
     },
-    zodSchema: CepSchema,
+    zodSchema: CepLookupSchema,
     execute: async (args, apiConfig, cache) => {
         const parsed = args as { cep: string };
         return await lookup("cep", parsed.cep, apiConfig, cache);

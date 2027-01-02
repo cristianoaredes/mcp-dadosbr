@@ -11,6 +11,7 @@ import { SEARCH } from '../shared/utils/constants.js';
 import { TIMEOUTS } from '../config/timeouts.js';
 import { createLogger } from '../infrastructure/logger.js';
 import { buildHashedCacheKey } from '../shared/cache-keys.js';
+import { UNTRUSTED_EXTERNAL_DATA_NOTICE } from '../shared/agentic-guard.js';
 import { maskCnpj, maskSensitiveText, summarizeQueryForLog } from '../shared/log-redaction.js';
 
 const intelligenceLogger = createLogger('intelligence');
@@ -88,6 +89,7 @@ export interface IntelligenceResult {
   provider_used: string;
   queries_executed: number;
   timestamp: string;
+  untrusted_data_notice?: string;
 }
 
 export interface SearchResultWithMeta extends SearchResult {
@@ -490,7 +492,8 @@ async function executeIntelligenceInternal(
       search_results: deduplicatedResults,
       provider_used: providerUsed,
       queries_executed: queriesExecuted,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
     };
 
     intelligenceLogger.info(

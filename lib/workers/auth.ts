@@ -62,10 +62,11 @@ export async function authenticateRequest(
 
     let providedKey: string | null = null;
 
-    if (authHeader?.startsWith("Bearer ")) {
-      providedKey = authHeader.slice(7);
-    } else if (apiKey) {
-      providedKey = apiKey;
+    const bearerMatch = authHeader ? /^bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+    if (bearerMatch && bearerMatch[1].trim().length > 0) {
+      providedKey = bearerMatch[1].trim();
+    } else if (apiKey && apiKey.trim().length > 0) {
+      providedKey = apiKey.trim();
     }
 
     if (!providedKey || !constantTimeEqual(providedKey, expectedApiKey)) {

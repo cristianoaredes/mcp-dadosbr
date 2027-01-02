@@ -192,18 +192,36 @@ async function executeDeepProfile(
             .then(r => { results.cnpj_data = r.ok ? r.data : null; if (!r.ok) errors.push(`cnpj: ${r.error}`); })
     );
     if (include_government) {
-        tasks.push(executeTransparencia({ cnpj: cleanCnpj, tipo: "contratos" }, cache).then(r => { results.government_contracts = r.ok ? r.data : null; }));
-        tasks.push(executeTcuCertidoes({ cnpj: cleanCnpj }, cache).then(r => { results.tcu_certidoes = r.ok ? r.data : null; }));
+        tasks.push(executeTransparencia({ cnpj: cleanCnpj, tipo: "contratos" }, cache).then(r => {
+            results.government_contracts = r.ok ? r.data : null;
+            if (!r.ok) errors.push(`government_contracts: ${r.error}`);
+        }));
+        tasks.push(executeTcuCertidoes({ cnpj: cleanCnpj }, cache).then(r => {
+            results.tcu_certidoes = r.ok ? r.data : null;
+            if (!r.ok) errors.push(`tcu_certidoes: ${r.error}`);
+        }));
     }
     if (include_legal) {
-        tasks.push(executeDatajud({ query: cleanCnpj }, cache).then(r => { results.court_records = r.ok ? r.data : null; }));
+        tasks.push(executeDatajud({ query: cleanCnpj }, cache).then(r => {
+            results.court_records = r.ok ? r.data : null;
+            if (!r.ok) errors.push(`court_records: ${r.error}`);
+        }));
     }
     if (domain) {
-        tasks.push(executeWhois({ domain }, cache).then(r => { results.domain_whois = r.ok ? r.data : null; }));
+        tasks.push(executeWhois({ domain }, cache).then(r => {
+            results.domain_whois = r.ok ? r.data : null;
+            if (!r.ok) errors.push(`domain_whois: ${r.error}`);
+        }));
     }
-    tasks.push(executeListaSuja({ query: cleanCnpj }, cache).then(r => { results.lista_suja = r.ok ? r.data : null; }));
+    tasks.push(executeListaSuja({ query: cleanCnpj }, cache).then(r => {
+        results.lista_suja = r.ok ? r.data : null;
+        if (!r.ok) errors.push(`lista_suja: ${r.error}`);
+    }));
     if (include_news) {
-        tasks.push(executeSearch(cleanCnpj, 5, cache, context?.requestId).then(r => { results.news_results = r.ok ? r.data : null; }));
+        tasks.push(executeSearch(cleanCnpj, 5, cache, context?.requestId).then(r => {
+            results.news_results = r.ok ? r.data : null;
+            if (!r.ok) errors.push(`news_results: ${r.error}`);
+        }));
     }
     await Promise.allSettled(tasks);
 

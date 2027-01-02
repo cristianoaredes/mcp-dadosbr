@@ -50,6 +50,8 @@ export function maskSensitiveText(text: string, maxLen: number = 120): string {
   if (typeof text !== "string") return "";
   const sanitized = text
     .replace(/[\r\n]+/g, " ")
+    .replace(/\b(?:Bearer|APIKey)\s+[^\s"',;]+/gi, "[REDACTED]")
+    .replace(/\b(api[_-]?key|token|secret|password|chave-api-dados)\s*([=:])\s*[^\s&"',;]+/gi, "$1$2[REDACTED]")
     .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, "[REDACTED]")
     .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[REDACTED]")
     .replace(/(?<!\d)\d{14}(?!\d)/g, "[REDACTED]")

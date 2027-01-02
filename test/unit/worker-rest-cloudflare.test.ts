@@ -183,14 +183,14 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
       const notFoundResp = await handleLookupEndpoint("cnpj", "33000167000101", {});
       expect(notFoundResp.status).toBe(404);
       const nfBody = (await notFoundResp.json()) as { data?: string };
-      expect(nfBody.data).toMatch(/not found/i);
+      expect(nfBody.data).toBeUndefined();
 
       // Upstream 404 on valid CEP -> tool returns "CEP not found" -> REST endpoint maps to 404
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ message: "not found" }, 404));
       const cepNotFoundResp = await handleLookupEndpoint("cep", "01310999", {});
       expect(cepNotFoundResp.status).toBe(404);
       const cepNfBody = (await cepNotFoundResp.json()) as { data?: string };
-      expect(cepNfBody.data).toMatch(/not found/i);
+      expect(cepNfBody.data).toBeUndefined();
 
       // Trigger outer try/catch -> 500 when env triggers TypeError in handleMCPRequest
       const errResp = await handleLookupEndpoint("cnpj", "11222333000181", null as unknown as Env);
@@ -218,7 +218,7 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         }),
         {}
       );
-      expect(noKeyResp.status).toBe(400);
+      expect(noKeyResp.status).toBe(502);
 
       // Configure Perplexity API key & mock fetch -> 200
       process.env.PERPLEXITY_API_KEY = "pplx-test-key";
@@ -422,7 +422,7 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         },
         { MCP_CACHE: kv, TAVILY_API_KEY: "tvly-propagated" }
       );
-      expect(process.env.TAVILY_API_KEY).toBe("tvly-propagated");
+      expect(process.env.TAVILY_API_KEY).toBeUndefined();
       expect(callOk.error).toBeUndefined();
       const okText = ((callOk.result as { content: Array<{ text: string }> }).content[0]).text;
       expect(JSON.parse(okText)).toMatchObject({ valid: true, region: "ES/RJ" });
@@ -461,12 +461,12 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         data: "kv outage",
       });
 
-      // Outer catch (-32603) when params is null
+      // Invalid params (-32602) when params is null
       const nullParams = await handleMCPRequest(
         { jsonrpc: "2.0", id: 5, method: "tools/call", params: null },
         {}
       );
-      expect(nullParams.error).toMatchObject({ code: -32603, message: "Internal error" });
+      expect(nullParams.error).toMatchObject({ code: -32602, message: "Invalid params" });
 
       // Unknown method (-32601)
       const unknownMethod = await handleMCPRequest(
@@ -485,7 +485,7 @@ describe("Workers REST API, OpenAPI, Worker Router & Cloudflare Adapter", () => 
         { TAVILY_API_KEY: "tvly-endpoint" }
       );
       expect(okResp.status).toBe(200);
-      expect(process.env.TAVILY_API_KEY).toBe("tvly-endpoint");
+      expect(process.env.TAVILY_API_KEY).toBeUndefined();
 
       const parseErrResp = await handleMCPEndpoint(
         new Request("https://worker.example/mcp", { method: "POST", body: "{invalid" }),

@@ -270,13 +270,18 @@
     ]
   },
   "metrics": {
-    "total_tickets": 46,
-    "done_tickets": 43,
+    "total_tickets": 57,
+    "done_tickets": 46,
     "archived_tickets": 0,
-    "avg_cycle_time": 1.47,
+    "tickets_coverage": {
+      "measured": 57,
+      "total": 57,
+      "ratio": 1.0
+    },
+    "avg_cycle_time": 66.08,
     "avg_cycle_time_coverage": {
-      "measured": 43,
-      "total": 43,
+      "measured": 46,
+      "total": 46,
       "ratio": 1.0
     },
     "success_rate": 0.0,
@@ -288,8 +293,8 @@
       "source": "learning_log + taxonomia TCK-0820"
     },
     "status_breakdown": {
-      "done": 43,
-      "raw": 3
+      "done": 46,
+      "raw": 11
     }
   },
   "active_runs": [],
@@ -297,17 +302,17 @@
   "noncanonical_runs": [],
   "zombie_runs": [],
   "zombie_runs_coverage": "ok",
-  "health_score": 57.39,
+  "health_score": 52.28,
   "health_score_coverage": {
     "formula": "ad-hoc: 0.4*backlog + 0.4*recent_success + 0.2*drift - zombie_debt_penalty (cap 20, ver TCK-2693)",
     "approved_alternative": "lib/health_rubric (SPC-0086) — zero chamadores; trocar exige ADR",
     "components": {
       "backlog_health": {
-        "value": 93.48,
+        "value": 80.7,
         "weight": 0.4,
-        "measured": 43,
-        "total": 46,
-        "ratio": 0.9348
+        "measured": 46,
+        "total": 57,
+        "ratio": 0.807
       },
       "recent_success": {
         "value": 0.0,
@@ -334,7 +339,7 @@
       "source": "zombie-run-scan.py (TCK-1447/TCK-2477) via .archagents/.zombie-runs-baseline.json"
     }
   },
-  "last_updated": "2026-11-23T20:31:24.912544Z",
+  "last_updated": "2027-01-01T22:04:59.246551Z",
   "learning_log": [
     {
       "run": "RUN-20261117-224844-querido-diario",

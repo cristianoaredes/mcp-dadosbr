@@ -193,25 +193,26 @@ describe("LGPD Wave 3 Compliance (TCK-0030, TCK-0031, TCK-0032)", () => {
       const apiConfig = resolveApiConfig();
       const cache = new MemoryCache(10, 60_000);
 
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        jsonResponse({
-          cnpj: "11222333000181",
-          razao_social: "ACME LTDA",
-          qsa: [{ nome_socio: "SOCIO PRIVADO" }],
-          email: "contato@acme.example",
-          ddd_telefone_1: "1133334444",
-          estabelecimento: {
-            email: "nested@acme.example",
-            ddd1: "11",
-            telefone1: "99990000",
-            municipio: { nome: "São Paulo" },
-          },
-          company: {
-            name: "ACME LTDA",
-            members: [{ nome: "MEMBRO PRIVADO" }],
-          },
-        })
-      );
+      const payloadWithPii = {
+        cnpj: "11222333000181",
+        razao_social: "ACME LTDA",
+        qsa: [{ nome_socio: "SOCIO PRIVADO" }],
+        email: "contato@acme.example",
+        ddd_telefone_1: "1133334444",
+        estabelecimento: {
+          email: "nested@acme.example",
+          ddd1: "11",
+          telefone1: "99990000",
+          municipio: { nome: "São Paulo" },
+        },
+        company: {
+          name: "ACME LTDA",
+          members: [{ nome: "MEMBRO PRIVADO" }],
+        },
+      };
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(jsonResponse(payloadWithPii))
+        .mockResolvedValueOnce(jsonResponse(payloadWithPii));
 
       const minimized = await executeTool(
         "cnpj_lookup",
@@ -228,8 +229,9 @@ describe("LGPD Wave 3 Compliance (TCK-0030, TCK-0031, TCK-0032)", () => {
       expect(minData.ddd_telefone_1).toBeUndefined();
       expect(minData.estabelecimento).toEqual({ municipio: { nome: "São Paulo" } });
       expect(minData.company).toEqual({ name: "ACME LTDA" });
+      expect(cache.entries()).toHaveLength(0);
 
-      // Subsequent non-minimized call still receives full cached company record
+      // Subsequent non-minimized call fetches and receives full company record without cross-contamination
       const full = await executeTool(
         "cnpj_lookup",
         { cnpj: "11222333000181" },

@@ -105,11 +105,10 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261120.1",
     "@modelcontextprotocol/ext-apps": "1.7.5",
-    "@types/express": "^4.17.21",
+    "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^4.1.12",
     "@vitest/ui": "^4.1.12",
-    "c8": "^9.0.0",
     "esbuild": "0.25.10",
     "msw": "^2.0.0",
     "standard-version": "^9.5.0",
@@ -118,6 +117,10 @@
     "vite": "^7.3.8",
     "vitest": "^4.1.12",
     "wrangler": "^4.166.0"
+  },
+  "overrides": {
+    "cross-spawn": ">=7.1.1 <8",
+    "hono": ">=4.13.26 <5"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || ^26.0.0"

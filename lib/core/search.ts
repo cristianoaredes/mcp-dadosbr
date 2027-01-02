@@ -2,6 +2,7 @@ import { Cache } from '../types/index.js';
 import { getAvailableProvider, SearchResult } from './search-providers.js';
 import { createLogger } from '../infrastructure/logger.js';
 import { buildHashedCacheKey } from '../shared/cache-keys.js';
+import { UNTRUSTED_EXTERNAL_DATA_NOTICE } from '../shared/agentic-guard.js';
 import { maskSensitiveText, summarizeQueryForLog } from '../shared/log-redaction.js';
 
 const searchLogger = createLogger('search');
@@ -13,6 +14,7 @@ export interface SearchResponseData {
   provider: string;
   source: string;
   fetchedAt: string;
+  untrusted_data_notice?: string;
 }
 
 export type SearchResponse =
@@ -84,7 +86,8 @@ export async function executeSearch(
       count: searchResult.value.length,
       provider: providerName,
       source: providerName,
-      fetchedAt: new Date().toISOString()
+      fetchedAt: new Date().toISOString(),
+      untrusted_data_notice: UNTRUSTED_EXTERNAL_DATA_NOTICE,
     };
 
     // Cache results

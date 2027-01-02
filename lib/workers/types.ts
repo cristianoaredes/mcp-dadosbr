@@ -42,6 +42,7 @@ export interface IntelligenceRequestBody {
   max_results_per_query?: number;
   max_queries?: number;
   max_results?: number;
+  include_partners?: boolean;
 }
 
 /**

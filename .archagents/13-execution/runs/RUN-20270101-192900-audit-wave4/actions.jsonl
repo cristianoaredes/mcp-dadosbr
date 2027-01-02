@@ -1,0 +1,5 @@
+{"ts":"2027-01-01T22:13:11Z","step":1,"action":"branch-and-tck-0047","gate_status":"flow","detail":"Branch fix/audit-wave4-hardening criada; overrides cross-spawn@7.1.2 e hono@4.13.28; npm audit --omit=dev --audit-level=high = 0 vulnerabilities"}
+{"ts":"2027-01-01T22:22:56Z","step":2,"action":"implement-wave4-round1","gate_status":"flow","detail":"Implementados TCK-0047..TCK-0057; vitest 41/41 (562/562), build, build:worker, test:transport verdes"}
+{"ts":"2027-01-01T22:26:36Z","step":3,"action":"independent-p10-round1","gate_status":"flow","detail":"Subagente b5d21cb5 REJECTED (handleMCPRequest sem restoreEnv, cep_lookup sem CepLookupSchema.strict, REST 1MB/mapMcpErrorStatus/include_partners, cli-http close)"}
+{"ts":"2027-01-01T22:28:02Z","step":4,"action":"independent-p10-round2","gate_status":"flow","detail":"Subagente b5d21cb5 APPROVED-WITH-NOTES apos corrigir todos os bloqueantes e medios"}
+{"ts":"2027-01-01T22:29:30Z","step":5,"action":"verify-and-commit","gate_status":"flow","detail":"Commit 1c58180 em fix/audit-wave4-hardening; vitest 41/41 (562/562), secret-scan limpo, npm audit prod 0 vulns"}

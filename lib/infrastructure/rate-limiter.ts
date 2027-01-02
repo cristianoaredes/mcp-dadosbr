@@ -8,6 +8,7 @@ import { TIMEOUTS } from "../config/timeouts.js";
 export interface RateLimiterConfig {
   windowMs: number;      // Time window in milliseconds
   maxRequests: number;   // Max requests per window per client
+  maxClients?: number;   // Maximum tracked clients to bound memory (default: 10000)
   enableCleanupTimer?: boolean; // Optional periodic cleanup timer (default: true)
 }
 
@@ -42,6 +43,16 @@ export class RateLimiter {
 
     // No record or window expired - allow and create/reset
     if (!record || now >= record.resetTime) {
+      const maxClients = this.config.maxClients ?? 10_000;
+      if (this.clients.size >= maxClients && !this.clients.has(clientId)) {
+        this.cleanup();
+        if (this.clients.size >= maxClients) {
+          const oldestKey = this.clients.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.clients.delete(oldestKey);
+          }
+        }
+      }
       this.clients.set(clientId, {
         count: 1,
         resetTime: now + this.config.windowMs
