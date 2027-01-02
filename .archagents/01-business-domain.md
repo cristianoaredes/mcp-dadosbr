@@ -1,6 +1,6 @@
 # Domínio e regras
 
-Base revisada: `133dbd5` (`0.7.0`, `SPC-0001`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5).
 
 O domínio cobre consultas cadastrais de empresas (CNPJ), endereços (CEP), classificações econômicas e fiscais (CNAE IBGE `v2` e NCM), calendário/DDDs, dados geográficos e indicadores demográficos/econômicos (IBGE Localidades e Agregados `v3`), diários oficiais municipais (Querido Diário), contratações públicas (PNCP), transparência e integridade/sanções federais (Portal da Transparência, CEIS/CNEP/CEPIM, Certidões Consolidadas TCU, Lista Suja MTE via CSV aberto), séries financeiras e sistema financeiro (Banco Central SGS, Olinda PTAX/Focus, bancos/Pix/corretoras CVM) e preços de veículos (FIPE).
 

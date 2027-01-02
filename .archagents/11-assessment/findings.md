@@ -934,3 +934,288 @@ Expandir `maskSensitiveText` para mascarar `Bearer`, `APIKey` e parâmetros `api
 
 #### Mitigação sugerida
 Sincronizar docs AS-IS e `_meta.json` (`46/46 done`, HEAD atual), atualizar `smithery.yaml` para `0.7.0`, remover import não usado `createMCPServer` de `cloudflare.ts` (evita `node:fs/promises` no grafo do Worker), alinhar `openapi.ts` (`include_partners`, `/health`) e cobrir `structuredContent`/`minimize_pii`/`datajud`/unknown-tool metrics em `test/unit/`.
+
+
+---
+
+## Auditoria Pós-Wave-4 (Wave 5) — 2027-01-02 (`main` @ `b40fc04`, `v0.7.0`)
+
+**Dimensões executadas:** `security`, `reliability`, `performance`, `architecture`, `test-coverage`, `observability`, `dependency`, `agentic-security` (auto-ativada por `.archagents/_capabilities.json` `agentic.mcp: true`).
+**Dimensões puladas:** `compliance-br` (sem flag `--compliance` — **recomendado** ao operador devido à superfície LGPD/dados pessoais/jurisdição BR), `martech` (sem flag `--martech` e sem superfície de tracking/GTM/GA4/pixel), `inventory` (sem flag `--inventory`).
+**Medição do coletor (`audit-measure.py --root . --json`):** `architecture` (`achado`: `cobertura-do-as-is`), `observability` (`achado`: `cobertura-do-reflect`), `reliability` (`limpo`), `performance` (`limpo`), `security`/`test-coverage`/`dependency` (`nao_medido` no coletor Python externo — complementados por `npm audit`, `secret-scan.sh`, `vitest --coverage` v8 e inspeção manual read-only via 3 subagentes `@codebase-ops-explorer`).
+**Secret scan (`secret-scan.sh` em `lib apps scripts test .github`):** limpo (`No secrets detected`).
+**Cobertura v8 (`npx vitest run --coverage`):** `94.41%` statements (`3530/3739`), `85.65%` branches (`2597/3032`), `97.03%` functions (`522/538`), `95.15%` lines.
+**Dependências (`npm audit`):** prod (`--omit=dev`) `0` vulnerabilidades; dev `4` (`3 high`, `1 moderate`: `ws`, `miniflare`, `wrangler`, `semver`).
+
+---
+
+### FND-0036 — SSRF via redirects HTTP e vazamento de headers customizados em `httpJson()`
+
+- **Categoria:** `security`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0058`
+- **Evidência:** `lib/core/http-client.ts:L199-L202` (callers: `lib/tools/company.ts:L86,L94`, `lib/tools/government.ts:L207,L285,L289`, `lib/core/lookup.ts:L74`)
+
+#### Descrição
+`fetch(url, { signal: controller.signal, headers })` usa o padrão `redirect: "follow"`. Em modo Node.js self-hosted, `domain_whois` (`rdap.org`) pode sofrer redirect 302 para destinos internos/loopback/metadata (`127.0.0.1`, `169.254.169.254`). Além disso, Fetch não remove headers customizados (`chave-api-dados`, `authHeaders`) em redirects cross-origin.
+
+#### Mitigação sugerida
+Definir `redirect: "manual"` em `httpJson()`, recusar redirects quando houver `authHeaders` (ou remover headers customizados cross-origin) e validar qualquer URL de redirect seguida (HTTPS apenas, bloqueio de loopback/RFC1918/link-local).
+
+---
+
+### FND-0037 — `syncWorkerEnv(env)` descarta cleanup em `worker.ts`, corrida global de `process.env` e `WORKER_ENV_KEYS` incompleto
+
+- **Categoria:** `reliability`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0059`
+- **Evidência:** `lib/workers/worker.ts:L199-L235`, `lib/adapters/cloudflare.ts:L52-L82`
+
+#### Descrição
+`worker.ts:199` chama `syncWorkerEnv(env)` e descarta o callback `restoreEnv` retornado, deixando segredos e flags de política (ex.: `MCP_DISABLE_PARTNER_DORKS`) persistidos em `process.env` global do isolate entre requests e retornos antecipados (`CORS`/`429`/`401`). Mesmo onde há `try/finally` (`cloudflare.ts`), requests assíncronos concorrentes no mesmo isolate competem sobre `process.env`. Além disso, `WORKER_ENV_KEYS` cobre apenas 5 chaves, omitindo `LOG_LEVEL` e variáveis de timeout (`lib/config/timeouts.ts:L13`).
+
+#### Mitigação sugerida
+Capturar `const restoreEnv = syncWorkerEnv(env)` em `try/finally` em `worker.ts` como mitigação imediata; a médio prazo, propagar bindings/segredos via `ToolExecutionContext` / `AsyncLocalStorage` sem mutar `process.env` global.
+
+---
+
+### FND-0038 — Buffering integral antes do limite de bytes em Worker/tools e `json()` sem teto em `httpJson()`
+
+- **Categoria:** `performance`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0060`
+- **Evidência:** `lib/tools/legal.ts:L48-L61,L112,L212`, `lib/adapters/cloudflare.ts:L413-L437`, `lib/workers/sse.ts:L216-L236`, `lib/workers/rest.ts:L60-L65`, `lib/core/http-client.ts:L231-L238`
+
+#### Descrição
+`readResponseBytesBounded()` chama `await res.arrayBuffer()` antes de checar `buf.byteLength > maxBytes`; `handleMCPEndpoint`, `handleSSEEndpoint` e `rest.ts` chamam `await request.text()` antes de validar o teto de `1 MB`; e `httpJson()`/`executeDatajud`/`executeBnmp` executam `resp.json()` sem limite de bytes. Respostas chunked sem `Content-Length` (ou com valor forjado) são bufferizadas inteiras em memória, com risco de OOM em Node e Cloudflare Workers. Inclui remoção do `try/catch` redundante em `lib/workers/rest.ts:L60-L64`.
+
+#### Mitigação sugerida
+Implementar leitura em streaming via `body.getReader()`, somando bytes por chunk e chamando `reader.cancel()` imediatamente ao ultrapassar `maxBytes`, tanto para requests quanto para responses upstream.
+
+---
+
+### FND-0039 — `CircuitBreaker.execute()` sem geração/época permite que sucessos obsoletos fechem disjuntor `OPEN`
+
+- **Categoria:** `reliability`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0061`
+- **Evidência:** `lib/infrastructure/http/circuit-breaker.ts:L30-L79`
+
+#### Descrição
+Não há controle de época (`generation`) nas transições de estado do `CircuitBreaker`. Uma requisição lenta iniciada enquanto `CLOSED` pode resolver após outras falhas abrirem o disjuntor (`OPEN`) e executar `onSuccess()`, resetando incondicionalmente `state = 'CLOSED'`, `failures = 0` e `halfOpenAttempts = 0` durante um incidente ativo.
+
+#### Mitigação sugerida
+Incrementar um contador monotônico `generation` em cada transição de estado e ignorar `onSuccess()`/`onFailure()` de requisições pertencentes a gerações obsoletas.
+
+---
+
+### FND-0040 — `lib/config/index.ts` importa `node:fs`/`node:path` dentro do grafo do Cloudflare Worker
+
+- **Categoria:** `architecture`
+- **Severidade:** `high`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0062`
+- **Evidência:** `lib/config/index.ts:L1-L2,L156-L158`, `wrangler.toml:L4` (importado por `worker.ts:L16`, `sse.ts:L7`, `openapi.ts:L6`, `cloudflare.ts:L2`, `http-client.ts:L1`, `tools/legal.ts:L8`)
+
+#### Descrição
+Entre os 34 arquivos alcançáveis a partir de `lib/workers/worker.ts`, `lib/config/index.ts` é o único que importa módulos `node:*` (`readFileSync`, `resolve`). Isso acopla o Worker a `nodejs_compat` e executa `readFileSync(resolve(process.cwd(), ".mcprc.json"))` dentro de `try/catch` em cada `resolveApiConfig()`.
+
+#### Mitigação sugerida
+Extrair constantes, allowlists de URL, `validateUrl` e `resolveCacheTTL` para módulo Web-standard puro (ex.: `lib/config/shared.ts`) e manter o carregamento de `.mcprc.json` apenas no loader Node.
+
+---
+
+### FND-0041 — Injeção CRLF/frame SSE via `mcpRequest.id`, JSON-RPC raiz não validado e vazamento de `error.message` no Worker
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0063`
+- **Evidência:** `lib/workers/sse.ts:L122-L126,L239-L247`, `lib/adapters/cloudflare.ts:L362-L372,L386-L393,L456-L475,L496`
+
+#### Descrição
+`sendSSEMessage` interpola `id:`/`event:` sem remover `\r`/`\n`, permitindo injeção de frames SSE via `mcpRequest.id` em `POST /sse`. Em `cloudflare.ts` e `sse.ts`, `JSON.parse(body)` não valida objeto plano não-nulo (`"null"` gera `TypeError` exposto em `data`), o `catch` de `tools/call` classifica qualquer exceção como `-32602` com `err.message` bruto, e o `catch` `500` (`cloudflare.ts:496`, nota residual da Wave 4) retorna `data: error.message`.
+
+#### Mitigação sugerida
+Validar `id` contra `/^[A-Za-z0-9._:-]{1,128}$/` (ou remover `\r`/`\n`), rejeitar JSON-RPC não-objeto/array com `-32600`, classificar `-32601`/`-32602` corretamente e mascarar/sanitizar `data` em erros `-32603`/`500` (atualizando o teste de contrato `worker-rest-cloudflare.test.ts:499-506` se aplicável).
+
+---
+
+### FND-0042 — `publish-dev` grava `NPM_TOKEN` em `~/.npmrc` sem `persist-credentials: false` e hardening pendente em GitHub Actions
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0064`
+- **Evidência:** `.github/workflows/ci.yml:L32-L255`, `.github/workflows/cloudflare-deploy.yml:L29-L211`, `.github/workflows/release.yml:L27,L53,L71`
+
+#### Descrição
+No job `publish-dev` em runner self-hosted, `actions/checkout@v4` omite `persist-credentials: false` e grava `NPM_TOKEN` em texto plano em `~/.npmrc` com umask padrão e sem cleanup. Além disso, actions de terceiros usam tags mutáveis (`@v3`/`@v4`) em vez de SHAs completos, `cloudflare-deploy.yml` interpola `${{ github.event.inputs.environment }}` / `${{ job.status }}` diretamente em shell e usa runner compartilhado sem gate `environment:`.
+
+#### Mitigação sugerida
+Adicionar `persist-credentials: false`, usar `registry-url` + `NODE_AUTH_TOKEN` (como em `release.yml`), fixar actions por SHA completo, passar inputs via `env:` e adicionar proteção de `environment:` no deploy.
+
+---
+
+### FND-0043 — ReDoS polinomial e slug de URL não sanitizado em `parseProcuradosHtml`
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0065`
+- **Evidência:** `lib/tools/legal.ts:L276-L284`
+
+#### Descrição
+A regex `/lista-de-procurados\/([^/]+)\/view[^>]*>\s*\n?\s*([^<]+)\n\s*(\d{2}\/\d{2}\/\d{4})/g` contém quantificadores sobrepostos (`\s*\n?\s*` e `[^<]+`), permitindo backtracking quadrático (`O(n^2)`) em HTML até `2 MB`. Além disso, `match[1]` é interpolado na URL sem validação/sanitização.
+
+#### Mitigação sugerida
+Eliminar quantificadores sobrepostos (capturar texto após `>` e fazer trim/split em JS ou parsing linear) e validar `match[1]` contra `/^[A-Za-z0-9._-]+$/`.
+
+---
+
+### FND-0044 — Esgotamento não autenticado de cota KV via `GET /health` e desalinhamento `MCP_CACHE`/`MCP_KV`
+
+- **Categoria:** `security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0066`
+- **Evidência:** `lib/workers/rate-limit.ts:L60-L63`, `lib/workers/auth.ts:L18`, `lib/adapters/cloudflare.ts:L185,L189-L215,L273`
+
+#### Descrição
+`/health` é público e ignora rate limit, executando `kv.get("__health_check__")` a cada chamada. No plano gratuito do Cloudflare (100k leituras/dia), tráfego não autenticado pode esgotar a cota compartilhada com cache/rate limit (levando `checkRateLimit` para fail-open). Adicionalmente, `handleHealthCheck` testa `MCP_CACHE ?? MCP_KV`, enquanto `handleMCPRequest` usa apenas `MCP_CACHE`.
+
+#### Mitigação sugerida
+Cachear o resultado do probe KV em memória do isolate por 15–30s e reportar `MCP_CACHE` e `MCP_KV` separadamente (ou alinhar o binding).
+
+---
+
+### FND-0045 — `result.url` não validado em search providers e cobertura incompleta de `sanitizeUntrustedText`/`UNTRUSTED_EXTERNAL_DATA_NOTICE`
+
+- **Categoria:** `agentic-security`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0067`
+- **Evidência:** `lib/core/search-providers.ts:L103,L223`, `lib/core/intelligence.ts:L163,L382-L386`, `lib/tools/company.ts:L86-L103,L227-L235`, `lib/tools/legal.ts:L110-L124,L212-L221`, `lib/tools/government.ts:L386-L419,L461-L475`, `lib/tools/core.ts:L80-L103`, `lib/adapters/smithery.ts:L27-L32`
+
+#### Descrição
+`result.url` (Tavily e citações Perplexity) é devolvido sem validar esquema `http:`/`https:`, ausência de credenciais, remoção de chars de controle ou limite de comprimento. Sete tools que retornam texto livre externo (`domain_whois`, `company_deep_profile`, `datajud_processos`, `bnmp_mandados`, `pncp_licitacoes`, `querido_diario`, `cnpj_lookup`) ainda não aplicam uniformemente `sanitizeUntrustedText` e `UNTRUSTED_EXTERNAL_DATA_NOTICE`. O `configSchema` em `smithery.ts` também omite `.strict()`.
+
+#### Mitigação sugerida
+Validar/sanitizar URLs em search providers (descartando esquemas não HTTP(S) ou com credenciais), aplicar sanitização recursiva e `UNTRUSTED_EXTERNAL_DATA_NOTICE` nas 7 tools restantes e adicionar `.strict()` em `smithery.ts`.
+
+---
+
+### FND-0046 — Cache de `[]` e erros engolidos em tools (`lista_suja`, `deep_profile`, `oab`, `bnmp`, `pncp`, `cnes`, `ceis_cnep`, `datajud`)
+
+- **Categoria:** `reliability`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0068`
+- **Evidência:** `lib/tools/legal.ts:L105-L115,L165-L173,L198-L239,L364-L429,L532-L557`, `lib/tools/company.ts:L212-L227`, `lib/tools/government.ts:L310-L322,L440-L446`, `lib/tools/health.ts:L62-L75`
+
+#### Descrição
+- `executeListaSuja` cacheia CSV válido apenas com cabeçalho (`entries = []`) pelo TTL padrão (1h), engole falhas de rede/timeout/tamanho como `ok: true` e não deduplica fetches em cache frio (assim como `executeProcurados`).
+- `executeDeepProfile` ignora rejections inesperadas em `Promise.allSettled` e não impõe deadline agregado.
+- `executeOab`, `executeBnmp`, `executePncp` (busca legada) e `executeCnes` engolem erros retornando `ok: true` enganoso (BNMP atribui 5xx/rede a CAPTCHA).
+- `executeCeisCnep` dispara segunda chamada `nomeSancionado` mesmo em 429/5xx/timeout/CNPJ numérico.
+- `executeDatajud` e `executeBnmp` contornam `httpJson` / circuit breaker.
+
+#### Mitigação sugerida
+Não cachear `[]`, aplicar `deduplicate()` em cold-cache, diferenciar falhas transitórias/CAPTCHA de sucesso (retornando `ok: false` ou status explícito), tratar rejections em `executeDeepProfile`, limitar fallback `nomeSancionado` e rotear POSTs por helper compartilhado com circuit breaker.
+
+---
+
+### FND-0047 — `RateLimiter` `O(N)` no teto e bug de ordem ao expirar, leak em `transport.onclose`, `MemoryCache.evictLRU` `O(N)` e `httpJson` sem cancelamento
+
+- **Categoria:** `performance`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0069`
+- **Evidência:** `lib/infrastructure/rate-limiter.ts:L43-L60`, `lib/adapters/cli-http.ts:L519-L529`, `lib/core/cache.ts:L28,L107-L119`, `lib/core/http-client.ts:L130,L150,L203-L222`, `lib/core/search-providers.ts:L43-L51,L253-L286`
+
+#### Descrição
+- `RateLimiter` executa `cleanup()` completo (`O(N)`) a cada novo cliente no teto `maxClients` e atualiza registros expirados via `set()` sem `delete()` prévio, mantendo-os na frente da fila de despejo.
+- `transport.onclose` em `cli-http.ts:519-529` não chama `sessionServer.close()` (corrigido nos outros 3 caminhos na Wave 4).
+- `MemoryCache.evictLRU()` percorre `accessOrder` inteiro (`O(N)`) sem guarda para `maxSize <= 0` e tipa `cleanupInterval` como `NodeJS.Timeout` em módulo compartilhado com Worker.
+- `httpJson()` não cancela `fetchResponse.body` em `!ok` e não aborta `sleep(delayMs)` de retry.
+- `getAvailableProvider()` reinstancia `TavilyClient` por requisição e não faz fallback em runtime quando há provedor secundário disponível.
+
+#### Mitigação sugerida
+Usar `delete()+set()` e throttle em `cleanup()` no `RateLimiter`, chamar `sessionServer.close()` em `transport.onclose`, simplificar `MemoryCache` para LRU `O(1)` com `ReturnType<typeof setInterval>`, cancelar body `!ok` e aceitar `AbortSignal` no retry sleep.
+
+---
+
+### FND-0048 — Logs não estruturados, `http-client.ts` sem telemetria/`requestId`, `handleMCPRequest` sem log e falhas de redação
+
+- **Categoria:** `observability`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0070`
+- **Evidência:** `lib/core/tools.ts:L46-L52`, `lib/core/registry.ts:L35`, `lib/config/timeouts.ts:L18`, `lib/config/index.ts:L57-L108`, `lib/infrastructure/rate-limiter.ts:L121`, `lib/adapters/cli.ts:L26-L172`, `lib/core/http-client.ts:L152-L278`, `lib/adapters/cloudflare.ts:L346-L387`, `lib/shared/log-redaction.ts:L51-L53`, `lib/core/search-providers.ts:L127,L238`, `lib/core/search.ts:L76`, `lib/core/intelligence.ts:L544`, `lib/shared/errors.ts:L187-L205`
+
+#### Descrição
+- `tools.ts`, `registry.ts`, `timeouts.ts`, `config/index.ts`, `rate-limiter.ts` e `cli.ts` ainda usam `console.error`/`console.warn` fora de `createLogger`.
+- `http-client.ts` não propaga `requestId` nem emite logs estruturados de retry/timeout/estado do circuit breaker.
+- `cloudflare.ts` não loga exceções em `handleMCPRequest` via `cloudflareLogger.error`.
+- `maskSensitiveText` falha em pares JSON entre aspas (`{"api_key":"..."}`) e não mascara `X-API-Key` / `Basic`.
+- Mensagens de erro retornadas ao cliente em `search-providers.ts`, `search.ts`, `intelligence.ts` e `categorizeError` (`originalError`) não passam por `maskSensitiveText`.
+- Coletor `cobertura-do-reflect`: `routes_coverage` e `cost_coverage` permanecem `no_data`.
+
+#### Mitigação sugerida
+Migrar logs operacionais restantes para `createLogger`, adicionar telemetria/`requestId` em `httpJson()`, logar exceções no Worker, estender `maskSensitiveText` para JSON/`X-API-Key`/`Basic` e mascarar erros retornados ao cliente.
+
+---
+
+### FND-0049 — Drift de docs `.archagents/`, `_meta.json`, `README.md`, `PRIVACY.md`, `smithery.yaml`, `openapi.ts`, `parseInt` e chaves de cache sem hash
+
+- **Categoria:** `architecture`
+- **Severidade:** `medium`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0071`
+- **Evidência:** `.archagents/_meta.json:L6,L227-L254,L421-L455`, `.archagents/_drift-log.md:L1-L5`, `.archagents/00-overview.md`..`10-runbooks.md`, `README.md:L161,L246-L247,L277,L292,L332-L335`, `PRIVACY.md:L13-L18,L67`, `smithery.yaml:L3`, `lib/workers/openapi.ts:L18`, `lib/config/index.ts:L207-L211`, `lib/adapters/cloudflare.ts:L281-L282`, `lib/tools/tcu.ts:L69`, `lib/tools/government.ts:L368,L403,L456`, `lib/tools/legal.ts:L563`, `lib/workers/auth.ts:L33-L42,L57-L108`, `lib/adapters/cli-http.ts:L199-L203`
+
+#### Descrição
+- `_meta.json` reporta `46 done / 11 raw` e `health_score: 52.28` (vs `57/57 done`); `_drift-log.md` para em `v0.5.0`; `04-data-model`/`06-infra-devops` em `v0.5.0`; `10-runbooks` em `0.6.0` / 23 tools; `08-conventions` com thresholds antigos `80/80/75/80`. Coletor `cobertura-do-as-is`: `02-architecture`/`03-modules` defasados e `apps/`/`infra/` sem cobertura no `REGISTRY`.
+- `README.md` contém afirmações contraditórias (`0.6.0` vs `0.7.0`, `"circuit breaker global"`, loopback sem `NODE_ENV`, variáveis de ambiente ausentes); `PRIVACY.md` omite 7 tools e 2 notices; `smithery.yaml:3` e `openapi.ts:18` ainda descrevem apenas CNPJ/CEP; Worker `sse.ts`/`cloudflare.ts` não implementam `initialize`/`ping`.
+- `parseInt(...)` sem radix/NaN/bounds em `config/index.ts` e `cloudflare.ts`.
+- Chaves de cache sem hash em `tcu_certidoes:${cleanCnpj}`, `pncp`, `querido_diario`, e `lista_suja_lookup` sem `CACHE.SENSITIVE_TTL_MS`.
+- `lib/workers/auth.ts`: `constantTimeEqual` compara comprimentos sem hash SHA-256 prévio e permite modo sem auth implícito quando `MCP_API_KEY` não está definido; `cli-http.ts` reflete qualquer Origin loopback quando `MCP_ALLOWED_ORIGINS` não está definido.
+
+#### Mitigação sugerida
+Sincronizar docs públicos, AS-IS e `_meta.json` com `v0.7.0`/`b40fc04`/`57/57 done`; criar helper `parsePositiveInt`; migrar chaves para `buildHashedCacheKey` e `SENSITIVE_TTL_MS`; usar SHA-256 em `constantTimeEqual` do Worker e documentar recomendações de `MCP_ALLOWED_ORIGINS`/auth.
+
+---
+
+### FND-0050 — Asserção fraca para `requestId` em `rest.ts`, 9 módulos `<80%` branch coverage e `cli.ts` excluído do Vitest
+
+- **Categoria:** `test-coverage`
+- **Severidade:** `low`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0072`
+- **Evidência:** `test/unit/audit-wave4-hardening.test.ts:L183-L197`, `vitest.config.ts:L18-L32`, `coverage/lcov.info`
+
+#### Descrição
+O teste de `TCK-0056` em `audit-wave4-hardening.test.ts` envia `{bad` (retorna `400`, nunca aciona `internalServerErrorResponse` nem passa `RequestContext`). Embora a cobertura global esteja forte (`94.41%` stmts, `85.65%` branches, `97.03%` funcs, `95.15%` lines), 9 módulos seguem abaixo de `80%` de branch coverage (`oauth.ts` `50.0%`, `dork-templates.ts` `70.5%`, `financial.ts` `72.5%`, `sse.ts` `73.8%`, `rest.ts` `74.6%`, `log-redaction.ts` `77.4%`, `sequential-thinking.ts` `78.3%`, `agentic-guard.ts` `79.3%`, `intelligence.ts` `79.7%`), e `lib/adapters/cli.ts` está excluído do relatório.
+
+#### Mitigação sugerida
+Fortalecer o teste de `rest.handler_error` com `RequestContext` + erro contendo token, adicionar testes de branch para os módulos críticos (`sequential-thinking.ts`, `sse.ts`, `rest.ts`, `financial.ts`) e extrair/testar o startup guard de `cli.ts`.
+
+---
+
+### FND-0051 — `msw` não usado, `standard-version` legado e 4 advisories em `devDependencies`
+
+- **Categoria:** `dependency`
+- **Severidade:** `low`
+- **Confiança:** `confirmed`
+- **Ticket:** `TCK-0073`
+- **Evidência:** `package.json:L39-L43,L113-L114`, `npm audit --json`
+
+#### Descrição
+`msw` (`^2.0.0`) não possui referências no código ou testes. `standard-version` (`^9.5.0`) está arquivado e mantém árvore transitiva legada (`semver`). Em `npm audit` completo (fora de `--omit=dev`), há 4 advisories exclusivos de `devDependencies`: `ws` (`high`), `miniflare` (`high`), `wrangler` (`high`) e `semver` (`moderate`). Produção (`--omit=dev`) tem **0** vulnerabilidades.
+
+#### Mitigação sugerida
+Remover `msw` e regenerar `package-lock.json`, atualizar `wrangler` quando compatível com versão corrigida de `ws`/`miniflare` e planejar migração de `standard-version` para alternativa mantida (`commit-and-tag-version` ou `release-please`).

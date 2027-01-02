@@ -5,7 +5,7 @@
   "generator": "codebase-ops-bootstrap",
   "project_name": "mcp-dadosbr",
   "stack": "TypeScript / Node.js / MCP",
-  "baseline_commit": "9e74ba5baed5803d7cd668f15ab182a1e0c3f062",
+  "baseline_commit": "b40fc0453e270b639e54832d995fa68807470f64",
   "autonomy_level": "L2",
   "sources": {
     ".archagents/00-overview.md": [
@@ -270,12 +270,12 @@
     ]
   },
   "metrics": {
-    "total_tickets": 57,
-    "done_tickets": 46,
+    "total_tickets": 73,
+    "done_tickets": 73,
     "archived_tickets": 0,
     "tickets_coverage": {
-      "measured": 57,
-      "total": 57,
+      "measured": 73,
+      "total": 73,
       "ratio": 1.0
     },
     "avg_cycle_time": 66.08,
@@ -293,8 +293,7 @@
       "source": "learning_log + taxonomia TCK-0820"
     },
     "status_breakdown": {
-      "done": 46,
-      "raw": 11
+      "done": 73
     }
   },
   "active_runs": [],
@@ -339,7 +338,7 @@
       "source": "zombie-run-scan.py (TCK-1447/TCK-2477) via .archagents/.zombie-runs-baseline.json"
     }
   },
-  "last_updated": "2027-01-01T22:04:59.246551Z",
+  "last_updated": "2027-01-02T18:30:00Z",
   "learning_log": [
     {
       "run": "RUN-20261117-224844-querido-diario",
@@ -416,15 +415,20 @@
   ],
   "asis_sync": {
     "last": {
-      "synced_at": "2026-11-20T15:26:00Z",
-      "git_head": "6c74db6",
-      "facts_hash": "f241c69ffe1194c0",
+      "synced_at": "2027-01-02T18:30:00Z",
+      "git_head": "b40fc04",
+      "facts_hash": "wave5-v0.7.0",
       "docs_touched": [
-        "03-modules.md",
+        "00-overview.md",
+        "01-business-domain.md",
         "02-architecture.md",
-        "08-conventions.md",
+        "03-modules.md",
+        "04-data-model.md",
         "05-integrations.md",
-        "07-security-compliance.md"
+        "06-infra-devops.md",
+        "07-security-compliance.md",
+        "08-conventions.md",
+        "10-runbooks.md"
       ]
     },
     "03-modules.md": {

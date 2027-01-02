@@ -1,6 +1,6 @@
 # Arquitetura AS-IS
 
-Base revisada: `133dbd5` (`0.7.0`, branch `feature/SPC-0001-v0.7.0-transversal-sources` / `SPC-0001`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5 — `lib/config/shared.ts` desacoplado de `node:fs`/`node:path`: 0 imports `node:*` nos 53 arquivos alcançáveis pelo Worker; `lib/shared/bounded-read.ts` via `getReader()`).
 
 O CLI conecta o servidor MCP por stdio ou HTTP/SSE (`lib/adapters/cli-http.ts`, com métricas de execução emitidas em `stderr` para manter `stdout` exclusivo de JSON-RPC no transporte stdio). Há um adapter separado no Cloudflare Worker. O servidor central consulta o registro unificado de 29 ferramentas por domínio (`lib/core/registry.ts`, `lib/core/tools.ts`, barrel `lib/tools/index.ts`) e expõe cinco recursos MCP Apps (`ui://dadosbr/*.html`) no runtime Node, enquanto a automação de produção/sandbox opcional vive isolada em `infra/runner/`.
 

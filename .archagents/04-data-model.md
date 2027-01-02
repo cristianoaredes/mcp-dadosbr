@@ -1,6 +1,6 @@
 # Contratos de dados
 
-Base revisada: `79aa712` (`v0.5.0`; base inicial: `037dae4c`).
+Base revisada: `fix/audit-wave5-hardening` (sobre `main` @ `b40fc04`, `0.7.0`, Wave 5 — 29 schemas Zod `.strict()`, `minimize_pii` em `cnpj_lookup`, `untrusted_data_notice` nas tools de busca/jurídicas/OSINT, `sanitizeExternalPayload` e `status: "UNAVAILABLE"` explícito em fallbacks de APIs externas).
 
 As ferramentas são descritas com nome, descrição e `inputSchema`. O handler do CLI devolve o objeto serializado em `content[0].text` ou um erro MCP com `isError: true`. `LookupResult` pode carregar `source: { url, fetchedAt }` com a proveniência da consulta bem-sucedida.
 
